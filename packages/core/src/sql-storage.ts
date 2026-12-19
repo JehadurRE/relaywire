@@ -9,7 +9,7 @@ import type {
   TaskRecord,
 } from "./types.js";
 
-const TASK_COLUMNS = `id, thread_id, from_agent, to_agent, title, body, payload_json, status, priority, hops, max_hops, parent_task_id, idempotency_key, lease_until, ttl_at, result_json, error, created_at, updated_at`;
+const TASK_COLUMNS = `id, thread_id, from_agent, to_agent, title, body, payload_json, status, priority, hops, max_hops, parent_task_id, supersedes_task_id, idempotency_key, lease_until, ttl_at, result_json, error, created_at, updated_at`;
 
 export class SqlStorage implements Storage {
   constructor(private readonly db: SqlDriver) {}
@@ -23,6 +23,12 @@ export class SqlStorage implements Storage {
       await this.db.run("ALTER TABLE messages ADD COLUMN idempotency_key TEXT");
     } catch {
       // No messages table yet, or the column already exists.
+    }
+    // v0.1.3 added tasks.supersedes_task_id, same guarded pattern.
+    try {
+      await this.db.run("ALTER TABLE tasks ADD COLUMN supersedes_task_id TEXT");
+    } catch {
+      // No tasks table yet, or the column already exists.
     }
     const statements = SCHEMA_SQL.split(";")
       .map((part) => part.trim())
@@ -84,7 +90,7 @@ export class SqlStorage implements Storage {
 
   async insertTask(task: TaskRecord): Promise<void> {
     await this.db.run(
-      `INSERT INTO tasks(${TASK_COLUMNS}) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO tasks(${TASK_COLUMNS}) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         task.id,
         task.thread_id,
@@ -98,6 +104,7 @@ export class SqlStorage implements Storage {
         task.hops,
         task.max_hops,
         task.parent_task_id,
+        task.supersedes_task_id,
         task.idempotency_key,
         task.lease_until,
         task.ttl_at,

@@ -159,7 +159,7 @@ function renderThread() {
           <span class="badge ${escapeHtml(task.status)}">${escapeHtml(task.status)}</span>
         </div>
         <p>${escapeHtml(task.body)}</p>
-        <p class="meta">hop ${task.hops}/${task.max_hops} · ${escapeHtml(task.id)}</p>
+        <p class="meta">hop ${task.hops}/${task.max_hops} · ${escapeHtml(task.id)}${task.supersedes_task_id ? ` · supersedes ${escapeHtml(task.supersedes_task_id)}` : ""}</p>
         ${task.payload_json ? `<p class="meta">payload</p><pre>${escapeHtml(pretty(task.payload_json))}</pre>` : ""}
         ${task.result_json ? `<p class="meta">result</p><pre>${escapeHtml(pretty(task.result_json))}</pre>` : ""}
         ${task.error ? `<p class="error">${escapeHtml(task.error)}</p>` : ""}

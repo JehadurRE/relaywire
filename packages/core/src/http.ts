@@ -25,7 +25,7 @@ export async function handleAppRequest(request: Request, options: AppOptions): P
 
   try {
     if (url.pathname === "/healthz") {
-      return json({ ok: true, service: "relaywire", version: "0.1.2" }, 200, cors);
+      return json({ ok: true, service: "relaywire", version: "0.1.3" }, 200, cors);
     }
 
     if (url.pathname === "/mcp") {
@@ -117,8 +117,10 @@ async function handleApi(request: Request, url: URL, options: AppOptions): Promi
     const filter = url.searchParams.get("filter") ?? undefined;
     const status = url.searchParams.get("status") ?? undefined;
     const thread_id = url.searchParams.get("thread_id") ?? undefined;
+    const limitParam = url.searchParams.get("limit");
+    const limit = limitParam ? Number(limitParam) : undefined;
     return json({
-      tasks: await engine.listTasks(identity, { filter, status, thread_id }),
+      tasks: await engine.listTasks(identity, { filter, status, thread_id, limit }),
     });
   }
 

@@ -127,6 +127,9 @@ npx relaywire agent webhook <name> --url <url> [--secret <secret>]
 npx relaywire agent webhook <name> --clear
 npx relaywire token rotate <name>
 npx relaywire send --from <agent> --to <agent> --title <title> --body <body>
+npx relaywire task list [--status queued|claimed|completed|failed|canceled] [--limit N] [--relay <url>] [--token <token> | --from <agent>]
+npx relaywire task complete <task_id> [--result <json>] [--relay <url>] [--token <token> | --from <agent>]
+npx relaywire task cancel <task_id> [--relay <url>] [--token <token> | --from <agent>]
 npx relaywire tasks
 npx relaywire tail
 npx relaywire demo

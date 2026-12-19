@@ -134,12 +134,12 @@ The endpoint is stateless Streamable HTTP. Identity comes from the token, not fr
   "body": "Draft-only for my review. Target Tuesday evening.",
   "payload": {
     "kind": "launch_pack",
-    "version": "0.1.2",
+    "version": "0.1.3",
     "deliverables": ["devto_article", "show_hn", "x_thread"],
     "publish": false,
     "target": "2026-12-22T20:00:00+06:00"
   },
-  "idempotency_key": "launch-pack-0.1.2"
+  "idempotency_key": "launch-pack-0.1.3"
 }
 ```
 
@@ -234,3 +234,69 @@ def verify_relaywire(secret: str, headers: dict, raw_body: bytes) -> bool:
 ```
 
 See `examples/webhook-receiver/server.mjs` for a tiny Node receiver.
+
+## Task lifecycle: cancel and supersede
+
+Any participant can cancel a task that is still open. The sender, the
+recipient, or an admin can cancel a `queued`, `claimed`, or `running` task
+with the `cancel_task` MCP tool, `POST /api/tasks/:id/cancel`, or
+`relaywire task cancel <task_id>`. Cancelling wakes the other party with a
+`task.cancelled` webhook. Terminal tasks (`done`, `failed`, `cancelled`,
+`expired`) return a clear conflict error instead of changing state.
+
+To replace a task instead of cancelling it by hand, pass
+`supersedes_task_id` to `send_task` (MCP) or `POST /api/tasks` (REST). If
+you are authorized for the referenced task (sender, recipient, or admin)
+and it is still queued, claimed, or running, relaywire cancels it, links
+the new task to it via `supersedes_task_id`, keeps the same thread, and
+wakes the old assignee with `task.cancelled` plus the recipient with
+`task.created` for the replacement. A missing referenced task returns
+404, an unauthorized one 403, and a terminal one 409 — in every failure
+case no new task is created and nothing is cancelled, so a retry cannot
+leave duplicates behind.
+
+## Troubleshooting: Cloudflare blocks the default Python user-agent
+
+If your relay sits behind a Cloudflare custom domain and Python clients
+fail with **HTTP 403, Cloudflare error 1010** ("browser signature
+banned") while `curl` and the dashboard work, the cause is usually the
+default `Python-urllib` User-Agent. Cloudflare bans that signature in
+front of many zones, so the request never reaches relaywire — it looks
+exactly like a broken relay or a bad token.
+
+Fix: send an explicit User-Agent identifying your client, for example
+`relaywire-client/0.1`.
+
+```bash
+curl https://relay.example.com/healthz \
+  -H "User-Agent: relaywire-client/0.1" \
+  -H "Authorization: Bearer <redacted>"
+```
+
+```python
+import json
+import urllib.request
+
+request = urllib.request.Request(
+    "https://relay.example.com/mcp",
+    data=json.dumps({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {"name": "list_tasks", "arguments": {"status": "queued"}},
+    }).encode(),
+    headers={
+        "Content-Type": "application/json",
+        "Accept": "application/json, text/event-stream",
+        "Authorization": "Bearer <redacted>",
+        "User-Agent": "relaywire-client/0.1",
+    },
+    method="POST",
+)
+with urllib.request.urlopen(request) as response:
+    print(response.read().decode())
+```
+
+The relaywire CLI already sends its own `relaywire-cli/<version>`
+User-Agent. Check the error body before rotating tokens: error 1010
+means the CDN rejected the client signature, not your credentials.

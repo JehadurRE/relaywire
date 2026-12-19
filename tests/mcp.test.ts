@@ -61,6 +61,49 @@ describe("MCP SDK end-to-end", () => {
     await grok.close();
     await muse.close();
   });
+  it("supersedes and cancels tasks over MCP", async () => {
+    const grok = await connect(server.url, grokToken);
+    const muse = await connect(server.url, museToken);
+    const tools = await grok.listTools();
+    const sendTask = tools.tools.find((tool) => tool.name === "send_task");
+    expect(sendTask?.inputSchema.properties).toHaveProperty("supersedes_task_id");
+    expect(tools.tools.map((tool) => tool.name)).toContain("cancel_task");
+
+    const original = JSON.parse(
+      textOf(
+        await grok.callTool({
+          name: "send_task",
+          arguments: { to: "muse", title: "MCP V1", body: "old" },
+        }),
+      ),
+    );
+    const replacement = JSON.parse(
+      textOf(
+        await grok.callTool({
+          name: "send_task",
+          arguments: {
+            to: "muse",
+            title: "MCP V2",
+            body: "new",
+            supersedes_task_id: original.id,
+          },
+        }),
+      ),
+    );
+    expect(replacement.supersedes_task_id).toBe(original.id);
+    const loaded = JSON.parse(
+      textOf(await muse.callTool({ name: "get_task", arguments: { task_id: original.id } })),
+    );
+    expect(loaded.status).toBe("cancelled");
+
+    const cancelled = JSON.parse(
+      textOf(await muse.callTool({ name: "cancel_task", arguments: { task_id: replacement.id } })),
+    );
+    expect(cancelled.status).toBe("cancelled");
+    await grok.close();
+    await muse.close();
+  });
+
   it("round-trips structured payloads and dedupes send_message retries", async () => {
     const grok = await connect(server.url, grokToken);
     const muse = await connect(server.url, museToken);

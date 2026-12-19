@@ -17,6 +17,23 @@ import { api } from "./http.js";
 import { runStdioBridge } from "./mcp-stdio.js";
 
 const VERSION = readCliVersion();
+
+const TASK_USAGE =
+  "Usage: relaywire task list [--status queued|claimed|completed|failed|canceled] [--limit N] | relaywire task complete <task_id> [--result <json>] | relaywire task cancel <task_id> (all accept [--relay <url>] [--token <token> | --from <agent>])";
+
+// User-facing status names mapped to internal task statuses.
+const TASK_STATUS_MAP: Record<string, string> = {
+  queued: "queued",
+  claimed: "claimed",
+  running: "running",
+  completed: "done",
+  done: "done",
+  failed: "failed",
+  canceled: "cancelled",
+  cancelled: "cancelled",
+  expired: "expired",
+};
+
 const args = process.argv.slice(2);
 const command = args[0] ?? "help";
 
@@ -43,6 +60,8 @@ async function main(command: string, rest: string[]) {
       return send(rest);
     case "tasks":
       return tasks();
+    case "task":
+      return task(rest);
     case "tail":
       return tail();
     case "demo":
@@ -78,6 +97,9 @@ Usage:
   relaywire agent webhook <name> --clear
   relaywire token rotate <name>
   relaywire send --from <agent> --to <agent> --title <title> --body <body>
+  relaywire task list [--status queued|claimed|completed|failed|canceled] [--limit N] [--relay <url>] [--token <token> | --from <agent>]
+  relaywire task complete <task_id> [--result <json>] [--relay <url>] [--token <token> | --from <agent>]
+  relaywire task cancel <task_id> [--relay <url>] [--token <token> | --from <agent>]
   relaywire tasks
   relaywire tail
   relaywire demo
@@ -261,6 +283,119 @@ async function tasks() {
   console.log(JSON.stringify(data, null, 2));
 }
 
+async function task(rest: string[]) {
+  const sub = rest[0];
+  const args = rest.slice(1);
+  // Validate usage before loading config or touching the network, and
+  // never echo token values back in errors.
+  if (sub === "list") {
+    const statusFlag = flag(args, "--status");
+    const limitFlag = flag(args, "--limit");
+    let status: string | undefined;
+    if (statusFlag !== undefined) {
+      status = TASK_STATUS_MAP[statusFlag.toLowerCase()];
+      if (!status) {
+        throw new Error(
+          `Invalid --status ${statusFlag}. Use queued, claimed, completed, failed, or canceled. ${TASK_USAGE}`,
+        );
+      }
+    }
+    let limit: number | undefined;
+    if (limitFlag !== undefined) {
+      limit = Number(limitFlag);
+      if (!Number.isInteger(limit) || limit < 1 || limit > 200) {
+        throw new Error(`Invalid --limit ${limitFlag}. Use an integer from 1 to 200. ${TASK_USAGE}`);
+      }
+    }
+    const { url, tokenValue } = resolveRelayAuth(args);
+    const query = new URLSearchParams();
+    if (status) query.set("status", status);
+    if (limit) query.set("limit", String(limit));
+    const suffix = query.toString() ? `?${query.toString()}` : "";
+    const data = await api(url, tokenValue, `/api/tasks${suffix}`);
+    console.log(JSON.stringify(data, null, 2));
+    return;
+  }
+  if (sub === "complete" || sub === "cancel") {
+    const taskId = args[0];
+    if (!taskId || taskId.startsWith("--")) throw new Error(TASK_USAGE);
+    let result: unknown = {};
+    if (sub === "complete") {
+      const resultFlag = flag(args, "--result");
+      if (resultFlag !== undefined) {
+        try {
+          result = JSON.parse(resultFlag);
+        } catch {
+          throw new Error(`Invalid --result JSON. Pass valid JSON, e.g. --result '{"ok":true}'. ${TASK_USAGE}`);
+        }
+      }
+    }
+    const { url, tokenValue } = resolveRelayAuth(args);
+    if (sub === "complete") {
+      // Completing requires a claimed/running task; claim a queued task
+      // first so the CLI works in one step for the assignee.
+      const current = (await api(url, tokenValue, `/api/tasks/${encodeURIComponent(taskId)}`)) as {
+        status?: string;
+      };
+      if (current.status === "queued") {
+        await api(url, tokenValue, `/api/tasks/${encodeURIComponent(taskId)}/claim`, {
+          method: "POST",
+          body: "{}",
+        });
+      }
+    }
+    const data = await api(url, tokenValue, `/api/tasks/${encodeURIComponent(taskId)}/${sub}`, {
+      method: "POST",
+      body: JSON.stringify(sub === "complete" ? { result } : {}),
+    });
+    console.log(JSON.stringify(data, null, 2));
+    return;
+  }
+  throw new Error(TASK_USAGE);
+}
+
+/**
+ * Resolve relay URL and auth for task commands.
+ * URL: --relay flag, else RELAYWIRE_URL, else relaywire.config.json.
+ * Token: --token flag, else RELAYWIRE_TOKEN, else saved token for
+ * --from <agent>, else the local admin token from the config data dir.
+ * Token values are never printed.
+ */
+function resolveRelayAuth(args: string[]): { url: string; tokenValue: string } {
+  const relayFlag = flag(args, "--relay");
+  const tokenFlag = flag(args, "--token");
+  const from = flag(args, "--from");
+  if (relayFlag) {
+    let parsed: URL;
+    try {
+      parsed = new URL(relayFlag);
+    } catch {
+      throw new Error(`Invalid --relay URL: ${relayFlag}. ${TASK_USAGE}`);
+    }
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      throw new Error(`--relay URL must start with http:// or https://: ${relayFlag}. ${TASK_USAGE}`);
+    }
+  }
+  const hasConfig = existsSync("relaywire.config.json");
+  const config = hasConfig ? loadConfig() : null;
+  const url = relayFlag ?? process.env.RELAYWIRE_URL ?? config?.url;
+  if (!url) {
+    throw new Error(`No relay URL. Pass --relay <url> or run relaywire init first. ${TASK_USAGE}`);
+  }
+  let tokenValue = tokenFlag ?? process.env.RELAYWIRE_TOKEN;
+  if (!tokenValue && from) {
+    tokenValue = loadAgentToken(from) ?? undefined;
+    if (!tokenValue) throw new Error(`No saved token for ${from}. Run agent add first or pass --token.`);
+  }
+  if (!tokenValue && config) {
+    tokenValue = ensureLocalSecrets(config.dataDir).adminToken;
+  }
+  if (!tokenValue) {
+    throw new Error(`No token. Pass --token <token> or --from <agent>. ${TASK_USAGE}`);
+  }
+  return { url, tokenValue };
+}
+
 async function tail() {
   const config = loadConfig();
   const { adminToken } = ensureLocalSecrets(config.dataDir);
@@ -408,7 +543,7 @@ function readCliVersion(): string {
       // try the next candidate
     }
   }
-  return "0.1.2";
+  return "0.1.3";
 }
 
 function existsConfig(): RelaywireConfig {

@@ -238,6 +238,24 @@ export class RelayEngine {
       const existing = await this.storage.getTaskByIdempotency(from, data.idempotency_key);
       if (existing) return presentTask(existing);
     }
+    // Supersede validation happens before creating anything, so a missing,
+    // unauthorized, or already-terminal target fails cleanly with no new
+    // task and no cancellation.
+    let superseded: TaskRecord | null = null;
+    if (data.supersedes_task_id) {
+      superseded = await this.storage.getTask(data.supersedes_task_id);
+      if (!superseded) {
+        throw new RelayError(404, "not_found", "Superseded task not found");
+      }
+      this.assertCanView(identity, superseded);
+      if (TERMINAL_STATUSES.includes(superseded.status)) {
+        throw new RelayError(
+          409,
+          "conflict",
+          `Cannot supersede task in terminal status ${superseded.status}`,
+        );
+      }
+    }
     const hops = 0;
     const maxHops = data.max_hops ?? DEFAULT_MAX_HOPS;
     this.assertHops(hops, maxHops);
@@ -246,7 +264,7 @@ export class RelayEngine {
     const ttlMs = data.ttl_seconds ? data.ttl_seconds * 1000 : this.ttlMs;
     const task: TaskRecord = {
       id: createId("tsk"),
-      thread_id: createId("thr"),
+      thread_id: superseded ? superseded.thread_id : createId("thr"),
       from_agent: from,
       to_agent: toAgent.name,
       title: data.title,
@@ -257,6 +275,7 @@ export class RelayEngine {
       hops,
       max_hops: maxHops,
       parent_task_id: null,
+      supersedes_task_id: superseded ? superseded.id : null,
       idempotency_key: data.idempotency_key ?? null,
       lease_until: null,
       ttl_at: addMs(now, ttlMs),
@@ -267,6 +286,9 @@ export class RelayEngine {
     };
     await this.storage.insertTask(task);
     await this.recordEvent("task.created", task.id, from, taskSummary(task));
+    if (superseded) {
+      await this.cancelInternal(superseded, identity, task.id);
+    }
     await this.wake(toAgent, {
       event: "task.created",
       task_id: task.id,
@@ -528,6 +550,7 @@ export class RelayEngine {
       hops,
       max_hops: parent.max_hops,
       parent_task_id: parent.id,
+      supersedes_task_id: null,
       idempotency_key: null,
       lease_until: null,
       ttl_at: addMs(now, this.ttlMs),
@@ -571,10 +594,20 @@ export class RelayEngine {
     const data = this.parse(cancelTaskSchema, input);
     const task = await this.storage.getTask(data.task_id);
     if (!task) throw new RelayError(404, "not_found", "Task not found");
+    // Sender, recipient, or admin can cancel a queued, claimed, or
+    // running task. Terminal tasks return a clear 409.
     this.assertCanView(identity, task);
     if (TERMINAL_STATUSES.includes(task.status)) {
       throw new RelayError(409, "conflict", `Task is already ${task.status}`);
     }
+    return presentTask(await this.cancelInternal(task, identity, null));
+  }
+
+  private async cancelInternal(
+    task: TaskRecord,
+    identity: Identity,
+    supersededByTaskId: string | null,
+  ): Promise<TaskRecord> {
     const now = this.now();
     await this.storage.updateTask(task.id, {
       status: "cancelled",
@@ -582,8 +615,27 @@ export class RelayEngine {
       updated_at: now,
     });
     const updated = (await this.storage.getTask(task.id))!;
-    await this.recordEvent("task.cancelled", task.id, this.actorName(identity), taskSummary(updated));
-    return presentTask(updated);
+    await this.recordEvent("task.cancelled", task.id, this.actorName(identity), {
+      ...taskSummary(updated),
+      superseded_by_task_id: supersededByTaskId,
+    });
+    // Wake the assignee so it stops work / drops the task. When the
+    // assignee cancelled its own task, wake the sender instead.
+    const actor = this.actorName(identity);
+    const wakeName = actor === task.to_agent ? task.from_agent : task.to_agent;
+    const wakeAgent = await this.storage.getAgentByName(wakeName);
+    if (wakeAgent) {
+      await this.wake(wakeAgent, {
+        event: "task.cancelled",
+        task_id: task.id,
+        from: actor,
+        to: wakeName,
+        title: task.title,
+        hop: task.hops,
+        ts: now,
+      });
+    }
+    return updated;
   }
 
   async dashboardSnapshot() {
@@ -669,7 +721,7 @@ export class RelayEngine {
         method: "POST",
         headers: {
           "content-type": "application/json",
-          "user-agent": "relaywire/0.1.2",
+          "user-agent": "relaywire/0.1.3",
           "X-Relaywire-Id": delivery.id,
           "X-Relaywire-Timestamp": timestamp,
           "X-Relaywire-Signature": signature,

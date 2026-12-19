@@ -26,6 +26,7 @@ export const sendTaskSchema = z.object({
   payload: z.unknown().optional(),
   priority: z.number().int().min(0).max(100).optional(),
   idempotency_key: z.string().min(1).max(128).optional(),
+  supersedes_task_id: z.string().min(1).max(80).optional(),
   max_hops: z.number().int().min(0).max(16).optional(),
   ttl_seconds: z.number().int().min(30).max(7 * 24 * 3600).optional(),
 });
