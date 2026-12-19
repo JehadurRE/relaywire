@@ -1,0 +1,9 @@
+{
+  "name": "@relaywire/dashboard",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "build": "node ../../scripts/copy-fonts.mjs",
+    "typecheck": "node -e \"process.exit(0)\""
+  }
+}

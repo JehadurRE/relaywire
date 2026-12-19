@@ -1,0 +1,16 @@
+node_modules
+dist
+.relaywire
+relaywire.config.json
+.wrangler
+.dev.vars
+*.sqlite
+*.sqlite-journal
+.env
+.env.*
+coverage
+.DS_Store
+packages/worker/public
+packages/worker/dist
+packages/cli/dashboard
+packages/server/dashboard

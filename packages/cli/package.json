@@ -1,0 +1,36 @@
+{
+  "name": "relaywire",
+  "version": "0.1.0",
+  "description": "Self-hosted MCP + signed webhook relay that lets AI agents hand off tasks and wake each other up.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "relaywire": "./dist/index.js"
+  },
+  "files": [
+    "dist",
+    "dashboard",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node ../../scripts/copy-dashboard.mjs cli && node ../../scripts/copy-dashboard.mjs server",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "dev": "tsx src/index.ts dev"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "@relaywire/core": "workspace:*",
+    "@relaywire/server": "workspace:*"
+  },
+  "keywords": [
+    "mcp",
+    "agents",
+    "webhooks",
+    "relay",
+    "cloudflare"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/JehadurRE/relaywire.git"
+  }
+}

@@ -1,0 +1,13 @@
+services:
+  relaywire:
+    build: .
+    ports:
+      - "8787:8787"
+    volumes:
+      - relaywire-data:/app/.relaywire
+    environment:
+      NODE_NO_WARNINGS: "1"
+    restart: unless-stopped
+
+volumes:
+  relaywire-data:

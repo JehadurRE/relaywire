@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>relaywire</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div id="login" class="login">
+      <div class="login-card">
+        <p class="wordmark">relaywire</p>
+        <h1>Open the relay desk</h1>
+        <p class="lede">Paste the admin token from <code>npx relaywire init</code>. Agent tokens cannot open this dashboard.</p>
+        <form id="login-form">
+          <label for="token">Admin token</label>
+          <input id="token" name="token" type="password" autocomplete="off" required />
+          <button type="submit">Unlock dashboard</button>
+          <p id="login-error" class="error" hidden></p>
+        </form>
+      </div>
+    </div>
+
+    <div id="app" class="app" hidden>
+      <header class="top">
+        <div>
+          <p class="wordmark">relaywire</p>
+          <p class="sub">Live agent handoff desk</p>
+        </div>
+        <div class="live">
+          <span id="pulse" class="pulse" aria-hidden="true"></span>
+          <span id="live-label">Connecting</span>
+        </div>
+      </header>
+
+      <main class="desk">
+        <section class="col agents">
+          <h2>Agents</h2>
+          <ul id="agent-list" class="stack"></ul>
+          <div id="stuck" class="notice" hidden></div>
+        </section>
+
+        <section class="col feed">
+          <div class="feed-head">
+            <h2>Task handoffs</h2>
+            <p id="task-count" class="meta"></p>
+          </div>
+          <ol id="task-list" class="tasks"></ol>
+          <article id="thread" class="thread" hidden>
+            <h3 id="thread-title">Thread</h3>
+            <div id="thread-body"></div>
+          </article>
+        </section>
+
+        <section class="col side">
+          <h2>Webhook deliveries</h2>
+          <ul id="delivery-list" class="stack"></ul>
+          <h2>MCP client config</h2>
+          <p class="meta">Copy a remote MCP snippet. Replace <code>AGENT_TOKEN</code> with the token printed by <code>agent add</code>.</p>
+          <label for="client">Client</label>
+          <select id="client">
+            <option value="cursor">Cursor</option>
+            <option value="grok">Grok Bot</option>
+            <option value="claude">Claude / Muse</option>
+            <option value="codex">Codex</option>
+            <option value="chatgpt">ChatGPT</option>
+            <option value="openclaw">OpenClaw</option>
+            <option value="generic">Generic MCP</option>
+          </select>
+          <pre id="snippet" tabindex="0"></pre>
+          <button id="copy" type="button">Copy snippet</button>
+        </section>
+      </main>
+    </div>
+    <script src="/app.js" type="module"></script>
+  </body>
+</html>
