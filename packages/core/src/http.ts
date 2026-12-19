@@ -25,7 +25,7 @@ export async function handleAppRequest(request: Request, options: AppOptions): P
 
   try {
     if (url.pathname === "/healthz") {
-      return json({ ok: true, service: "relaywire", version: "0.1.1" }, 200, cors);
+      return json({ ok: true, service: "relaywire", version: "0.1.2" }, 200, cors);
     }
 
     if (url.pathname === "/mcp") {
@@ -164,7 +164,15 @@ async function handleApi(request: Request, url: URL, options: AppOptions): Promi
   }
 
   if (url.pathname === "/api/messages" && request.method === "POST") {
-    return json(await engine.sendMessage(identity, await readJson(request)), 201);
+    const body = await readJson(request);
+    const idempotency = request.headers.get("idempotency-key");
+    return json(
+      await engine.sendMessage(identity, {
+        ...(body as object),
+        ...(idempotency ? { idempotency_key: idempotency } : {}),
+      }),
+      201,
+    );
   }
 
   if (url.pathname === "/api/deliveries" && request.method === "GET") {

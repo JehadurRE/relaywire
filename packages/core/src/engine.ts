@@ -16,9 +16,12 @@ import {
   DEFAULT_THREAD_TASK_CAP,
   DEFAULT_TTL_MS,
   TERMINAL_STATUSES,
+  WEBHOOK_DEDUPE_WINDOW_MS,
   WEBHOOK_MAX_ATTEMPTS,
   type AgentRecord,
   type Identity,
+  type MessageRecord,
+  type PublicTask,
   type TaskRecord,
   type TaskStatus,
   type WebhookPayload,
@@ -233,7 +236,7 @@ export class RelayEngine {
     await this.enforceRateLimit(from, toAgent.name);
     if (data.idempotency_key) {
       const existing = await this.storage.getTaskByIdempotency(from, data.idempotency_key);
-      if (existing) return existing;
+      if (existing) return presentTask(existing);
     }
     const hops = 0;
     const maxHops = data.max_hops ?? DEFAULT_MAX_HOPS;
@@ -274,7 +277,7 @@ export class RelayEngine {
       ts: now,
       ...(this.includeWebhookBody ? { body: task.body } : {}),
     });
-    return task;
+    return presentTask(task);
   }
 
   async claimTask(identity: Identity, input: unknown) {
@@ -287,7 +290,7 @@ export class RelayEngine {
       : await this.storage.claimNextTask(actor, leaseUntil, now);
     if (!claimed) throw new RelayError(404, "not_found", "No claimable task");
     await this.recordEvent("task.claimed", claimed.id, actor, taskSummary(claimed));
-    return claimed;
+    return presentTask(claimed);
   }
 
   async updateTask(identity: Identity, input: unknown) {
@@ -309,6 +312,7 @@ export class RelayEngine {
         from_agent: this.actorName(identity),
         to_agent: task.from_agent,
         body: data.note,
+        idempotency_key: null,
         created_at: now,
         read_at: null,
       });
@@ -318,7 +322,7 @@ export class RelayEngine {
       ...taskSummary(updated),
       note: data.note ?? null,
     });
-    return updated;
+    return presentTask(updated);
   }
 
   async completeTask(identity: Identity, input: unknown) {
@@ -347,7 +351,7 @@ export class RelayEngine {
         ts: now,
       });
     }
-    return updated;
+    return presentTask(updated);
   }
 
   async failTask(identity: Identity, input: unknown) {
@@ -375,7 +379,7 @@ export class RelayEngine {
         ts: now,
       });
     }
-    return updated;
+    return presentTask(updated);
   }
 
   async getTask(identity: Identity, input: unknown) {
@@ -383,21 +387,27 @@ export class RelayEngine {
     const task = await this.storage.getTask(data.task_id);
     if (!task) throw new RelayError(404, "not_found", "Task not found");
     this.assertCanView(identity, task);
-    return task;
+    return presentTask(task);
   }
 
   async listTasks(identity: Identity, input: unknown) {
     const data = this.parse(listTasksSchema, input ?? {});
     if (identity.role === "admin") {
-      return this.storage.listTasks({
+      const tasks = await this.storage.listTasks({
         status: data.status,
         thread_id: data.thread_id,
         limit: data.limit,
       });
+      return tasks.map(presentTask);
     }
     const actor = identity.name;
     if (data.filter === "outbox") {
-      return this.storage.listTasks({ outbox: actor, status: data.status, limit: data.limit });
+      const tasks = await this.storage.listTasks({
+        outbox: actor,
+        status: data.status,
+        limit: data.limit,
+      });
+      return tasks.map(presentTask);
     }
     if (data.filter === "status") {
       const inbox = await this.storage.listTasks({
@@ -411,32 +421,53 @@ export class RelayEngine {
         limit: data.limit,
       });
       const seen = new Set<string>();
-      return [...inbox, ...outbox].filter((task) => {
-        if (seen.has(task.id)) return false;
-        seen.add(task.id);
-        return true;
-      });
+      return [...inbox, ...outbox]
+        .filter((task) => {
+          if (seen.has(task.id)) return false;
+          seen.add(task.id);
+          return true;
+        })
+        .map(presentTask);
     }
-    return this.storage.listTasks({ inbox: actor, status: data.status, limit: data.limit });
+    const tasks = await this.storage.listTasks({
+      inbox: actor,
+      status: data.status,
+      limit: data.limit,
+    });
+    return tasks.map(presentTask);
   }
 
   async sendMessage(identity: Identity, input: unknown) {
     const data = this.parse(sendMessageSchema, input);
     const from = this.actorName(identity);
     const toAgent = await this.requireAgent(data.to);
+    if (data.idempotency_key) {
+      const existing = await this.storage.getMessageByIdempotency(from, data.idempotency_key);
+      if (existing) return existing;
+    }
     const now = this.now();
     const threadId = data.thread_id ?? createId("thr");
-    const message = {
+    const message: MessageRecord = {
       id: createId("msg"),
       thread_id: threadId,
       task_id: data.task_id ?? null,
       from_agent: from,
       to_agent: toAgent.name,
       body: data.body,
+      idempotency_key: data.idempotency_key ?? null,
       created_at: now,
       read_at: null,
     };
-    await this.storage.insertMessage(message);
+    try {
+      await this.storage.insertMessage(message);
+    } catch (error) {
+      // A concurrent retry with the same key can win the unique index first.
+      if (data.idempotency_key) {
+        const existing = await this.storage.getMessageByIdempotency(from, data.idempotency_key);
+        if (existing) return existing;
+      }
+      throw error;
+    }
     await this.recordEvent("message.created", data.task_id ?? null, from, {
       message_id: message.id,
       thread_id: threadId,
@@ -491,7 +522,7 @@ export class RelayEngine {
       to_agent: toAgent.name,
       title: data.title ?? `Re: ${parent.title}`,
       body: data.body,
-      payload_json: null,
+      payload_json: this.payload(data.payload),
       status: "queued",
       priority: parent.priority,
       hops,
@@ -520,7 +551,7 @@ export class RelayEngine {
       ts: now,
       ...(this.includeWebhookBody ? { body: task.body } : {}),
     });
-    return task;
+    return presentTask(task);
   }
 
   async waitForTask(identity: Identity, input: unknown) {
@@ -552,7 +583,7 @@ export class RelayEngine {
     });
     const updated = (await this.storage.getTask(task.id))!;
     await this.recordEvent("task.cancelled", task.id, this.actorName(identity), taskSummary(updated));
-    return updated;
+    return presentTask(updated);
   }
 
   async dashboardSnapshot() {
@@ -567,10 +598,10 @@ export class RelayEngine {
     ]);
     return {
       agents: agents.map(publicAgent),
-      tasks,
+      tasks: tasks.map(presentTask),
       deliveries,
       events,
-      stuck,
+      stuck: stuck.map(presentTask),
       generated_at: now,
     };
   }
@@ -584,6 +615,21 @@ export class RelayEngine {
 
   private async wake(agent: AgentRecord, payload: WebhookPayload): Promise<void> {
     if (!agent.webhook_url) return;
+    if (payload.task_id) {
+      // Coalesce back-to-back identical wakes: skip when an identical
+      // (target agent, event, task_id) delivery is still pending, or was
+      // created within the dedupe window. A genuinely later identical
+      // event, and different events for the same task, still deliver.
+      // Task-less events are never deduped, so distinct messages wake.
+      const since = addMs(this.now(), -WEBHOOK_DEDUPE_WINDOW_MS);
+      const existing = await this.storage.findDedupeDelivery(
+        agent.name,
+        payload.event,
+        payload.task_id,
+        since,
+      );
+      if (existing) return;
+    }
     const deliveryId = createId("dlv");
     await this.storage.insertDelivery({
       id: deliveryId,
@@ -623,7 +669,7 @@ export class RelayEngine {
         method: "POST",
         headers: {
           "content-type": "application/json",
-          "user-agent": "relaywire/0.1.1",
+          "user-agent": "relaywire/0.1.2",
           "X-Relaywire-Id": delivery.id,
           "X-Relaywire-Timestamp": timestamp,
           "X-Relaywire-Signature": signature,
@@ -762,6 +808,18 @@ export class RelayEngine {
       throw new RelayError(429, "rate_limited", "Per-pair rate limit exceeded");
     }
   }
+}
+
+function presentTask(task: TaskRecord): PublicTask {
+  let payload: unknown = null;
+  if (task.payload_json) {
+    try {
+      payload = JSON.parse(task.payload_json);
+    } catch {
+      payload = null;
+    }
+  }
+  return { ...task, payload };
 }
 
 function publicAgent(agent: AgentRecord): PublicAgent {

@@ -160,7 +160,8 @@ function renderThread() {
         </div>
         <p>${escapeHtml(task.body)}</p>
         <p class="meta">hop ${task.hops}/${task.max_hops} · ${escapeHtml(task.id)}</p>
-        ${task.result_json ? `<pre>${escapeHtml(pretty(task.result_json))}</pre>` : ""}
+        ${task.payload_json ? `<p class="meta">payload</p><pre>${escapeHtml(pretty(task.payload_json))}</pre>` : ""}
+        ${task.result_json ? `<p class="meta">result</p><pre>${escapeHtml(pretty(task.result_json))}</pre>` : ""}
         ${task.error ? `<p class="error">${escapeHtml(task.error)}</p>` : ""}
       </section>`,
     )

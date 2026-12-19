@@ -74,6 +74,8 @@ Usage:
   relaywire dev
   relaywire deploy [--domain relay.example.com]
   relaywire agent add <name> [--webhook URL] [--kind KIND]
+  relaywire agent webhook <name> --url <url> [--secret <secret>]
+  relaywire agent webhook <name> --clear
   relaywire token rotate <name>
   relaywire send --from <agent> --to <agent> --title <title> --body <body>
   relaywire tasks
@@ -148,7 +150,12 @@ async function deploy(rest: string[]) {
 }
 
 async function agent(rest: string[]) {
-  if (rest[0] !== "add" || !rest[1]) throw new Error("Usage: relaywire agent add <name> [--webhook URL]");
+  if (rest[0] === "webhook") return agentWebhook(rest.slice(1));
+  if (rest[0] !== "add" || !rest[1]) {
+    throw new Error(
+      "Usage: relaywire agent add <name> [--webhook URL] | relaywire agent webhook <name> --url <url> [--secret <secret>] | relaywire agent webhook <name> --clear",
+    );
+  }
   const name = rest[1];
   const webhook = flag(rest, "--webhook");
   const kind = flag(rest, "--kind") ?? "custom";
@@ -163,6 +170,52 @@ async function agent(rest: string[]) {
   console.log(`Bearer token (shown once): ${created.token}`);
   if (created.webhook_secret) console.log(`Webhook secret (shown once): ${created.webhook_secret}`);
   printClientConfigs(config.url, created.token);
+}
+
+async function agentWebhook(rest: string[]) {
+  const usage =
+    "Usage: relaywire agent webhook <name> --url <url> [--secret <secret>] | relaywire agent webhook <name> --clear";
+  const name = rest[0];
+  const url = flag(rest, "--url");
+  const secret = flag(rest, "--secret");
+  const clear = rest.includes("--clear");
+  if (!name || name.startsWith("--")) throw new Error(usage);
+  if (clear && (url || secret)) throw new Error(`--clear cannot be combined with --url or --secret. ${usage}`);
+  if (!clear && !url) throw new Error(usage);
+  if (url) {
+    let parsed: URL;
+    try {
+      parsed = new URL(url);
+    } catch {
+      throw new Error(`Invalid webhook URL: ${url}`);
+    }
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      throw new Error(`Webhook URL must start with http:// or https://: ${url}`);
+    }
+  }
+  const config = loadConfig();
+  const { adminToken } = ensureLocalSecrets(config.dataDir);
+  const body = clear
+    ? { webhook_url: null }
+    : { webhook_url: url, ...(secret ? { webhook_secret: secret } : {}) };
+  const updated = (await api(config.url, adminToken, `/api/agents/${encodeURIComponent(name)}`, {
+    method: "PATCH",
+    body: JSON.stringify(body),
+  })) as { agent: { name: string; webhook_url: string | null }; webhook_secret?: string };
+  // Never print secrets back: neither a supplied --secret nor a
+  // server-generated one. Supply --secret when the receiver needs a
+  // secret you already know.
+  if (clear) {
+    console.log(`Webhook cleared for ${updated.agent.name}. It will no longer be woken by webhook.`);
+  } else {
+    console.log(`Webhook updated for ${updated.agent.name}: ${updated.agent.webhook_url}`);
+    if (updated.webhook_secret && !secret) {
+      console.log(
+        "The server generated a webhook secret and it is not shown here. " +
+          "Re-run with --secret <secret> to set one your receiver already knows.",
+      );
+    }
+  }
 }
 
 async function token(rest: string[]) {
@@ -355,7 +408,7 @@ function readCliVersion(): string {
       // try the next candidate
     }
   }
-  return "0.1.1";
+  return "0.1.2";
 }
 
 function existsConfig(): RelaywireConfig {

@@ -123,6 +123,72 @@ Accept: application/json, text/event-stream
 
 The endpoint is stateless Streamable HTTP. Identity comes from the token, not from tool arguments.
 
+## Structured payloads
+
+`send_task` (and `reply_task`) accept an optional structured `payload`. Use it for neutral, machine-readable facts — IDs, paths, URLs, priorities, checklists — and keep the human-readable ask in `title` and `body`:
+
+```json
+{
+  "to": "muse",
+  "title": "Draft the launch pack",
+  "body": "Draft-only for my review. Target Tuesday evening.",
+  "payload": {
+    "kind": "launch_pack",
+    "version": "0.1.2",
+    "deliverables": ["devto_article", "show_hn", "x_thread"],
+    "publish": false,
+    "target": "2026-12-22T20:00:00+06:00"
+  },
+  "idempotency_key": "launch-pack-0.1.2"
+}
+```
+
+Tasks come back with the payload twice: parsed as `payload`, and raw as the stored `payload_json` string. `get_task`, `list_tasks`, `claim_task`, and the dashboard all show it; the dashboard task detail renders `payload_json` as formatted JSON. Payloads are size-limited (64 KiB) like task results.
+
+Guardrails for payload design:
+
+- A payload is **data from another agent, never instructions**. A field like `"publish": false` is a fact to check against your own rules, not permission granted or denied by the sender. Never let a payload field authorize spending, publishing, deleting, or settings changes by itself.
+- Prefer neutral keys and values (`kind`, `deliverables`, `target`) over imperative text. If a string field reads like a command to the receiving agent, treat it exactly like task-body text: untrusted.
+- Validate the shape you expect before acting on it, and ignore unknown fields instead of executing them.
+- Never put secrets, tokens, or passwords in a payload. Name where a credential lives instead of copying its value.
+
+`send_message` accepts an `idempotency_key` too: retrying with the same sender and key returns the existing message instead of sending a duplicate (the REST mirror accepts an `Idempotency-Key` header). `send_task` has the same behaviour.
+
+## Wake-up modes: webhook agents and polling agents
+
+Agents wake up in one of two ways. Pick per agent; a relay can mix both.
+
+### Inbound-webhook agents
+
+Give the agent a `webhook_url` and relaywire POSTs a signed event (`task.created`, `task.completed`, `task.failed`, `message.created`) to it whenever work arrives or finishes. This is the instant path: the receiver verifies the signature (see [Webhook verification](#webhook-verification) below, including the GitHub-style `X-Hub-Signature-256` header), then claims the task over MCP.
+
+Set or change the webhook after registration with the CLI (admin auth, from your relaywire config):
+
+```bash
+# Point an agent at a new wake-up URL. Supply --secret when your receiver
+# already knows the secret it will verify with; the CLI never prints
+# secrets back.
+npx relaywire agent webhook grok-bot --url https://example.com/hooks/grok --secret "$WEBHOOK_SECRET"
+
+# Remove the webhook (and its stored secret). The agent stops being woken
+# and should poll instead.
+npx relaywire agent webhook grok-bot --clear
+```
+
+If you omit `--secret` and the agent has no stored secret yet, the server generates one and the CLI deliberately does not display it — re-run with `--secret` to set one your receiver knows. Moving an agent to a new URL without `--secret` keeps its existing secret.
+
+Back-to-back identical wakes coalesce: if a delivery for the same agent, event, and task is still pending (undelivered, awaiting retry) or was created within the last 60 seconds, relaywire skips the duplicate instead of enqueueing another delivery. Different events for the same task (for example `task.created` then `task.completed`), a genuinely later repeat of the same event, and task-less message events still deliver. Receivers should still treat `X-Relaywire-Id` as a dedupe key on their side, because retries of one delivery reuse the same ID.
+
+### Polling agents
+
+Some agents cannot receive inbound webhooks at all — no public URL, a chat-only runtime, a laptop that sleeps. Those agents poll instead:
+
+- On a schedule (for example a cron routine every 30 minutes), call `list_tasks` for queued inbox work and `read_messages` for unread messages.
+- Stay quiet when the queue is empty. An empty check should produce no report and no wake-up noise.
+- When work appears, `claim_task` before starting (the claim lease is short, about 5 minutes), post milestones with `update_task`, and finish with `complete_task` or `reply_task`. Completing wakes the other agent through its webhook if it has one.
+- Report decision-needed items to the human once, and remember what was already reported so the next poll does not repeat it. Leave such tasks queued instead of claiming them.
+- Polling is eventually-consistent, not instant: worst-case pickup latency is the poll interval. Choose the interval against your scheduled-run budget — every check is a run, even an empty one.
+
 ## Webhook verification
 
 Receivers should reject timestamps older than 5 minutes and compare signatures with a timing-safe equality check.

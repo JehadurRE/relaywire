@@ -15,6 +15,15 @@ export class SqlStorage implements Storage {
   constructor(private readonly db: SqlDriver) {}
 
   async migrate(): Promise<void> {
+    // v0.1.2 added messages.idempotency_key. Existing databases need the
+    // column before SCHEMA_SQL creates its unique index; fresh databases do
+    // not have the table yet, and migrated ones already have the column.
+    // Both cases fail harmlessly here and are covered by SCHEMA_SQL below.
+    try {
+      await this.db.run("ALTER TABLE messages ADD COLUMN idempotency_key TEXT");
+    } catch {
+      // No messages table yet, or the column already exists.
+    }
     const statements = SCHEMA_SQL.split(";")
       .map((part) => part.trim())
       .filter(Boolean);
@@ -213,8 +222,8 @@ export class SqlStorage implements Storage {
 
   async insertMessage(message: MessageRecord): Promise<void> {
     await this.db.run(
-      `INSERT INTO messages(id, thread_id, task_id, from_agent, to_agent, body, created_at, read_at)
-       VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO messages(id, thread_id, task_id, from_agent, to_agent, body, idempotency_key, created_at, read_at)
+       VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         message.id,
         message.thread_id,
@@ -222,9 +231,19 @@ export class SqlStorage implements Storage {
         message.from_agent,
         message.to_agent,
         message.body,
+        message.idempotency_key,
         message.created_at,
         message.read_at,
       ],
+    );
+  }
+
+  async getMessageByIdempotency(fromAgent: string, key: string): Promise<MessageRecord | null> {
+    return (
+      (await this.db.get<MessageRecord>(
+        "SELECT * FROM messages WHERE from_agent = ? AND idempotency_key = ?",
+        [fromAgent, key],
+      )) ?? null
     );
   }
 
@@ -263,6 +282,24 @@ export class SqlStorage implements Storage {
         delivery.last_error,
         delivery.created_at,
       ],
+    );
+  }
+
+  async findDedupeDelivery(
+    targetAgent: string,
+    event: string,
+    taskId: string,
+    sinceIso: string,
+  ): Promise<DeliveryRecord | null> {
+    return (
+      (await this.db.get<DeliveryRecord>(
+        `SELECT * FROM deliveries
+         WHERE target_agent = ? AND event = ?
+           AND json_extract(payload_json, '$.task_id') = ?
+           AND ((ok = 0 AND next_retry_at IS NOT NULL) OR created_at >= ?)
+         ORDER BY created_at DESC LIMIT 1`,
+        [targetAgent, event, taskId, sinceIso],
+      )) ?? null
     );
   }
 

@@ -39,11 +39,23 @@ export interface Storage {
   listStuckTasks(now: string): Promise<TaskRecord[]>;
 
   insertMessage(message: MessageRecord): Promise<void>;
+  getMessageByIdempotency(fromAgent: string, key: string): Promise<MessageRecord | null>;
   listMessages(agent: string, unreadOnly: boolean, limit: number): Promise<MessageRecord[]>;
   markMessagesRead(ids: string[], now: string): Promise<void>;
 
   insertDelivery(delivery: DeliveryRecord): Promise<void>;
   getDelivery(id: string): Promise<DeliveryRecord | null>;
+  /**
+   * Existing delivery for the same (target agent, event, task_id) that is
+   * still pending (undelivered, awaiting retry) or was created at/after
+   * `sinceIso`. Used to coalesce back-to-back identical webhook wakes.
+   */
+  findDedupeDelivery(
+    targetAgent: string,
+    event: string,
+    taskId: string,
+    sinceIso: string,
+  ): Promise<DeliveryRecord | null>;
   updateDelivery(id: string, patch: Partial<DeliveryRecord>): Promise<void>;
   listDeliveries(limit: number): Promise<DeliveryRecord[]>;
   dueDeliveries(now: string, limit: number): Promise<DeliveryRecord[]>;

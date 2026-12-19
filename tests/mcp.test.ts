@@ -61,6 +61,51 @@ describe("MCP SDK end-to-end", () => {
     await grok.close();
     await muse.close();
   });
+  it("round-trips structured payloads and dedupes send_message retries", async () => {
+    const grok = await connect(server.url, grokToken);
+    const muse = await connect(server.url, museToken);
+    const tools = await grok.listTools();
+    const sendMessage = tools.tools.find((tool) => tool.name === "send_message");
+    expect(sendMessage?.inputSchema.properties).toHaveProperty("idempotency_key");
+
+    const payload = { kind: "launch_pack", publish: false, items: ["devto", "show_hn"] };
+    const sent = await grok.callTool({
+      name: "send_task",
+      arguments: { to: "muse", title: "Structured MCP", body: "see payload", payload },
+    });
+    const task = JSON.parse(textOf(sent));
+    expect(task.payload).toEqual(payload);
+    expect(JSON.parse(task.payload_json)).toEqual(payload);
+
+    const loaded = JSON.parse(
+      textOf(await muse.callTool({ name: "get_task", arguments: { task_id: task.id } })),
+    );
+    expect(loaded.payload).toEqual(payload);
+
+    const listed = JSON.parse(textOf(await muse.callTool({ name: "list_tasks", arguments: {} })));
+    expect(listed.find((item: { id: string }) => item.id === task.id)?.payload).toEqual(payload);
+
+    const first = JSON.parse(
+      textOf(
+        await grok.callTool({
+          name: "send_message",
+          arguments: { to: "muse", body: "only once", idempotency_key: "mcp-msg-1" },
+        }),
+      ),
+    );
+    const second = JSON.parse(
+      textOf(
+        await grok.callTool({
+          name: "send_message",
+          arguments: { to: "muse", body: "only once", idempotency_key: "mcp-msg-1" },
+        }),
+      ),
+    );
+    expect(second.id).toBe(first.id);
+    await grok.close();
+    await muse.close();
+  });
+
 });
 
 async function connect(url: string, token: string) {
