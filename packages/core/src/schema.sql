@@ -53,9 +53,14 @@ CREATE TABLE IF NOT EXISTS messages (
   from_agent TEXT NOT NULL,
   to_agent TEXT NOT NULL,
   body TEXT NOT NULL,
+  idempotency_key TEXT,
   created_at TEXT NOT NULL,
   read_at TEXT
 );
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_idempotency
+  ON messages(from_agent, idempotency_key)
+  WHERE idempotency_key IS NOT NULL;
 
 CREATE INDEX IF NOT EXISTS idx_messages_inbox ON messages(to_agent, created_at);
 
@@ -74,6 +79,7 @@ CREATE TABLE IF NOT EXISTS deliveries (
 );
 
 CREATE INDEX IF NOT EXISTS idx_deliveries_retry ON deliveries(ok, next_retry_at);
+CREATE INDEX IF NOT EXISTS idx_deliveries_dedupe ON deliveries(target_agent, event, created_at);
 
 CREATE TABLE IF NOT EXISTS events (
   id TEXT PRIMARY KEY,

@@ -50,9 +50,13 @@ export type MessageRecord = {
   from_agent: string;
   to_agent: string;
   body: string;
+  idempotency_key: string | null;
   created_at: string;
   read_at: string | null;
 };
+
+/** Task as returned to clients: stored payload_json plus the parsed payload. */
+export type PublicTask = TaskRecord & { payload: unknown };
 
 export type DeliveryRecord = {
   id: string;
@@ -116,4 +120,11 @@ export const DEFAULT_PAIR_RATE_LIMIT = 60;
 export const MAX_PAYLOAD_BYTES = 64 * 1024;
 export const MAX_REQUEST_BYTES = 256 * 1024;
 export const WEBHOOK_MAX_ATTEMPTS = 5;
+/**
+ * Webhook dedupe window: an identical (target agent, event, task_id) wake
+ * coalesces into the existing delivery while that delivery is still pending
+ * (undelivered, awaiting retry) or was created within this window. A later
+ * identical event outside the window delivers again.
+ */
+export const WEBHOOK_DEDUPE_WINDOW_MS = 60 * 1000;
 export const WEBHOOK_TOLERANCE_SECONDS = 300;

@@ -32,8 +32,22 @@ describe("D1 storage adapter", () => {
       to: "muse",
       title: "D1 handoff",
       body: "Stored in D1",
+      payload: { kind: "d1", publish: false },
     });
     const loaded = await storage.getTask(task.id);
     expect(loaded?.title).toBe("D1 handoff");
+    expect(task.payload).toEqual({ kind: "d1", publish: false });
+
+    const first = await engine.sendMessage(identity, {
+      to: "muse",
+      body: "only once",
+      idempotency_key: "d1-msg-1",
+    });
+    const second = await engine.sendMessage(identity, {
+      to: "muse",
+      body: "only once",
+      idempotency_key: "d1-msg-1",
+    });
+    expect(second.id).toBe(first.id);
   });
 });

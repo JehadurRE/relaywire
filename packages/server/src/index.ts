@@ -40,7 +40,8 @@ export async function startLocalServer(options: LocalServerOptions) {
     options.dashboardDir ?? join(dirname(fileURLToPath(import.meta.url)), "..", "dashboard");
   const host = options.host ?? "0.0.0.0";
   const port = options.port ?? 8787;
-  const publicUrl = options.publicUrl ?? `http://${host}:${port}`;
+  const publicHost = host === "0.0.0.0" || host === "::" ? "127.0.0.1" : host;
+  const publicUrl = options.publicUrl ?? `http://${publicHost}:${port}`;
 
   const server = createServer(async (req, res) => {
     try {

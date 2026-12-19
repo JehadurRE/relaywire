@@ -68,6 +68,7 @@ export const sendMessageSchema = z.object({
   body: z.string().min(1).max(16_000),
   thread_id: z.string().max(80).optional(),
   task_id: z.string().max(80).optional(),
+  idempotency_key: z.string().min(1).max(128).optional(),
 });
 
 export const readMessagesSchema = z.object({
@@ -80,6 +81,7 @@ export const replyTaskSchema = z.object({
   to: nameSchema.optional(),
   body: z.string().min(1).max(16_000),
   title: z.string().min(1).max(200).optional(),
+  payload: z.unknown().optional(),
 });
 
 export const waitForTaskSchema = z.object({

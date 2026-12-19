@@ -150,6 +150,151 @@ describe("relay engine", () => {
     );
   });
 
+  it("returns the same message for a send_message idempotency key", async () => {
+    const first = await ctx.engine.sendMessage(ctx.grok, {
+      to: "muse",
+      body: "only once",
+      idempotency_key: "msg-abc",
+    });
+    const second = await ctx.engine.sendMessage(ctx.grok, {
+      to: "muse",
+      body: "only once",
+      idempotency_key: "msg-abc",
+    });
+    expect(second.id).toBe(first.id);
+    expect(second.idempotency_key).toBe("msg-abc");
+
+    // The key is scoped per sender: another sender may reuse it.
+    const other = await ctx.engine.sendMessage(ctx.muse, {
+      to: "grok-bot",
+      body: "mine is separate",
+      idempotency_key: "msg-abc",
+    });
+    expect(other.id).not.toBe(first.id);
+
+    const inbox = await ctx.engine.readMessages(ctx.muse, { unread_only: false });
+    expect(inbox.filter((message) => message.id === first.id)).toHaveLength(1);
+  });
+
+  it("round-trips structured task payloads parsed and raw", async () => {
+    const payload = { kind: "launch_pack", version: "0.1.2", publish: false, items: [1, 2] };
+    const task = await ctx.engine.sendTask(ctx.grok, {
+      to: "muse",
+      title: "Structured",
+      body: "see payload",
+      payload,
+    });
+    expect(task.payload).toEqual(payload);
+    expect(JSON.parse(task.payload_json!)).toEqual(payload);
+
+    const loaded = await ctx.engine.getTask(ctx.muse, { task_id: task.id });
+    expect(loaded.payload).toEqual(payload);
+
+    const listed = await ctx.engine.listTasks(ctx.muse, {});
+    expect(listed.find((item) => item.id === task.id)?.payload).toEqual(payload);
+
+    await ctx.engine.claimTask(ctx.muse, { task_id: task.id });
+    const reply = await ctx.engine.replyTask(ctx.muse, {
+      task_id: task.id,
+      body: "reply with payload",
+      payload: { accepted: true },
+    });
+    expect(reply.payload).toEqual({ accepted: true });
+
+    const plain = await ctx.engine.sendTask(ctx.grok, {
+      to: "muse",
+      title: "No payload",
+      body: "plain",
+    });
+    expect(plain.payload).toBeNull();
+    expect(plain.payload_json).toBeNull();
+  });
+
+  it("coalesces back-to-back identical webhook wakes, then delivers later repeats", async () => {
+    let current = new Date("2026-12-19T00:00:00.000Z");
+    const calls: FetchCall[] = [];
+    const hooked = await setup(
+      () => current,
+      async (input, init) => {
+        calls.push({ url: String(input), init });
+        return new Response("ok", { status: 200 });
+      },
+    );
+    await hooked.engine.registerAgent(hooked.admin, {
+      name: "hooked",
+      kind: "custom",
+      webhook_url: "https://example.com/hooks/hooked",
+    });
+    const task = await hooked.engine.sendTask(hooked.grok, {
+      to: "hooked",
+      title: "Wake",
+      body: "Please take this",
+    });
+    expect(calls).toHaveLength(1); // task.created
+
+    await hooked.engine.sendMessage(hooked.grok, {
+      to: "hooked",
+      body: "first note",
+      task_id: task.id,
+    });
+    await hooked.engine.sendMessage(hooked.grok, {
+      to: "hooked",
+      body: "second note, same event back-to-back",
+      task_id: task.id,
+    });
+    expect(calls).toHaveLength(2); // one message.created delivery, duplicate coalesced
+
+    current = new Date("2026-12-19T00:01:01.000Z");
+    await hooked.engine.sendMessage(hooked.grok, {
+      to: "hooked",
+      body: "genuinely later note",
+      task_id: task.id,
+    });
+    expect(calls).toHaveLength(3);
+
+    const deliveries = await hooked.engine.storage.listDeliveries(10);
+    expect(deliveries).toHaveLength(3);
+  });
+
+  it("coalesces identical webhook wakes while a delivery is still pending", async () => {
+    let current = new Date("2026-12-19T00:00:00.000Z");
+    const calls: FetchCall[] = [];
+    const hooked = await setup(
+      () => current,
+      async (input, init) => {
+        calls.push({ url: String(input), init });
+        return new Response("nope", { status: 500 });
+      },
+    );
+    await hooked.engine.registerAgent(hooked.admin, {
+      name: "hooked",
+      kind: "custom",
+      webhook_url: "https://example.com/hooks/hooked",
+    });
+    const task = await hooked.engine.sendTask(hooked.grok, {
+      to: "muse",
+      title: "Context",
+      body: "For message wakes",
+    });
+    await hooked.engine.sendMessage(hooked.grok, {
+      to: "hooked",
+      body: "first note",
+      task_id: task.id,
+    });
+    expect(calls).toHaveLength(1);
+
+    // Past the dedupe window, but the message.created delivery is still
+    // pending retry, so an identical wake must not enqueue a second one.
+    current = new Date("2026-12-19T00:02:00.000Z");
+    await hooked.engine.sendMessage(hooked.grok, {
+      to: "hooked",
+      body: "second note while first wake is pending",
+      task_id: task.id,
+    });
+    expect(calls).toHaveLength(1);
+    expect(await hooked.engine.storage.listDeliveries(10)).toHaveLength(1);
+  });
+
   it("updates and clears agent webhook settings", async () => {
     await expect(
       ctx.engine.updateAgent(ctx.grok, "muse", { webhook_url: "https://example.com/muse" }),

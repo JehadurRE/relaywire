@@ -123,6 +123,8 @@ npx relaywire init
 npx relaywire dev
 npx relaywire deploy [--domain relay.example.com]
 npx relaywire agent add <name> [--webhook URL]
+npx relaywire agent webhook <name> --url <url> [--secret <secret>]
+npx relaywire agent webhook <name> --clear
 npx relaywire token rotate <name>
 npx relaywire send --from <agent> --to <agent> --title <title> --body <body>
 npx relaywire tasks
