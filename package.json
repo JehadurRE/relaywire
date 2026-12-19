@@ -1,0 +1,33 @@
+{
+  "name": "relaywire-monorepo",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Self-hosted MCP + signed webhook relay for AI agent task handoff",
+  "license": "MIT",
+  "packageManager": "pnpm@10.33.4",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "pnpm -r --filter \"./packages/*\" build",
+    "typecheck": "pnpm -r --filter \"./packages/*\" typecheck",
+    "test": "vitest run",
+    "dev": "pnpm --filter relaywire dev",
+    "lint": "pnpm typecheck"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20251219.0",
+    "@fontsource/ibm-plex-mono": "^5.2.7",
+    "@fontsource/ibm-plex-sans": "^5.2.8",
+    "@fontsource/newsreader": "^5.2.10",
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "@types/node": "^22.19.0",
+    "esbuild": "^0.28.2",
+    "miniflare": "^4.20251210.0",
+    "playwright": "1.57.0",
+    "tsx": "^4.21.0",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.4",
+    "wrangler": "^4.54.0"
+  }
+}
