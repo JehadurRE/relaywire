@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { startLocalServer } from "@relaywire/server";
@@ -352,11 +352,20 @@ function existsConfig(): RelaywireConfig {
 }
 
 function resolveDashboard(): string {
-  const here = dirname(fileURLToPath(import.meta.url));
+  const moduleDir = dirname(realpathSync(fileURLToPath(import.meta.url)));
+  let invoked = moduleDir;
+  if (process.argv[1]) {
+    try {
+      invoked = dirname(realpathSync(process.argv[1]));
+    } catch {
+      invoked = moduleDir;
+    }
+  }
   const candidates = [
-    join(here, "..", "dashboard"),
-    join(here, "..", "..", "dashboard", "public"),
-    join(here, "..", "..", "server", "dashboard"),
+    join(moduleDir, "..", "dashboard"),
+    join(invoked, "..", "dashboard"),
+    join(moduleDir, "..", "..", "dashboard", "public"),
+    join(moduleDir, "..", "..", "server", "dashboard"),
   ];
   const found = candidates.find((path) => existsSync(join(path, "index.html")));
   if (!found) throw new Error("Dashboard assets not found. Run pnpm build.");

@@ -22,3 +22,30 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm build
       - run: pnpm test
+      - name: Pack and smoke-test standalone CLI
+        run: |
+          pnpm --filter relaywire pack --pack-destination /tmp
+          tar -xOf /tmp/relaywire-0.1.0.tgz package/package.json | node -e '
+            const pkg = JSON.parse(require("fs").readFileSync(0, "utf8"));
+            const names = Object.keys({
+              ...pkg.dependencies,
+              ...pkg.devDependencies,
+              ...pkg.optionalDependencies,
+              ...pkg.peerDependencies,
+            });
+            const leaked = names.filter((name) => name.startsWith("@relaywire/"));
+            if (leaked.length) {
+              console.error("Packed package.json still depends on", leaked.join(", "));
+              process.exit(1);
+            }
+          '
+          tar -tzf /tmp/relaywire-0.1.0.tgz | grep -qx 'package/README.md'
+          tar -tzf /tmp/relaywire-0.1.0.tgz | grep -qx 'package/LICENSE'
+          tar -tzf /tmp/relaywire-0.1.0.tgz | grep -qx 'package/dashboard/index.html'
+          tar -tzf /tmp/relaywire-0.1.0.tgz | grep -qx 'package/dist/index.js'
+          rm -rf /tmp/relaywire-smoke
+          mkdir -p /tmp/relaywire-smoke
+          cd /tmp/relaywire-smoke
+          npm init -y
+          npm install /tmp/relaywire-0.1.0.tgz
+          ./node_modules/.bin/relaywire --help

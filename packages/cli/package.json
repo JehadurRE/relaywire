@@ -10,17 +10,24 @@
   "files": [
     "dist",
     "dashboard",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.json && node ../../scripts/copy-dashboard.mjs cli && node ../../scripts/copy-dashboard.mjs server",
+    "build": "pnpm --filter @relaywire/core --filter @relaywire/server build && node ./scripts/bundle.mjs && node ../../scripts/copy-dashboard.mjs cli",
+    "prepack": "pnpm run build && node ./scripts/sanitize-manifest.mjs pre",
+    "postpack": "node ./scripts/sanitize-manifest.mjs post",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "dev": "tsx src/index.ts dev"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",
+    "zod": "^4.1.13"
+  },
+  "devDependencies": {
     "@relaywire/core": "workspace:*",
-    "@relaywire/server": "workspace:*"
+    "@relaywire/server": "workspace:*",
+    "esbuild": "^0.28.2"
   },
   "keywords": [
     "mcp",
