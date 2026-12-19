@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   decryptSecret,
   encryptSecret,
+  hmacSha256Hex,
   sha256Hex,
+  signHubSignature256,
   signWebhook,
   verifyWebhookSignature,
 } from "../src/crypto.js";
@@ -37,6 +39,13 @@ describe("crypto", () => {
         signature,
       }),
     ).resolves.toBe(false);
+  });
+
+  it("signs GitHub-style X-Hub-Signature-256 over the raw body", async () => {
+    const body = JSON.stringify({ event: "task.created", task_id: "tsk_1" });
+    const signature = await signHubSignature256("secret", body);
+    expect(signature).toBe(`sha256=${await hmacSha256Hex("secret", body)}`);
+    expect(signature).toMatch(/^sha256=[0-9a-f]{64}$/);
   });
 
   it("rejects stale webhook timestamps", async () => {

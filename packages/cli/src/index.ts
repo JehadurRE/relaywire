@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { startLocalServer } from "@relaywire/server";
@@ -16,6 +16,7 @@ import {
 import { api } from "./http.js";
 import { runStdioBridge } from "./mcp-stdio.js";
 
+const VERSION = readCliVersion();
 const args = process.argv.slice(2);
 const command = args[0] ?? "help";
 
@@ -52,14 +53,21 @@ async function main(command: string, rest: string[]) {
     case "--help":
     case "-h":
       return help();
+    case "--version":
+    case "-v":
+      return version();
     default:
       help();
       throw new Error(`Unknown command: ${command}`);
   }
 }
 
+function version() {
+  console.log(`relaywire ${VERSION}`);
+}
+
 function help() {
-  console.log(`relaywire 0.1.0 — self-hosted MCP + signed webhook relay
+  console.log(`relaywire ${VERSION} — self-hosted MCP + signed webhook relay
 
 Usage:
   relaywire init
@@ -333,6 +341,21 @@ function printClientConfigs(url: string, token: string) {
       2,
     ),
   );
+}
+
+function readCliVersion(): string {
+  const moduleDir = dirname(fileURLToPath(import.meta.url));
+  const candidates = [join(moduleDir, "..", "package.json"), join(moduleDir, "package.json")];
+  for (const path of candidates) {
+    if (!existsSync(path)) continue;
+    try {
+      const pkg = JSON.parse(readFileSync(path, "utf8")) as { name?: string; version?: string };
+      if (pkg.version && (pkg.name === "relaywire" || pkg.name === undefined)) return pkg.version;
+    } catch {
+      // try the next candidate
+    }
+  }
+  return "0.1.1";
 }
 
 function existsConfig(): RelaywireConfig {

@@ -129,6 +129,8 @@ Receivers should reject timestamps older than 5 minutes and compare signatures w
 
 Signed material: `"<X-Relaywire-Id>.<X-Relaywire-Timestamp>.<raw body>"`.
 
+Deliveries also send `X-Hub-Signature-256: sha256=<lowercase hex HMAC-SHA256(secret, raw body)>` so GitHub-style and Cursor/Grok Bot webhook receivers can verify the raw body natively. `X-Relaywire-Signature` is unchanged.
+
 ### Node
 
 ```js

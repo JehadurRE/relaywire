@@ -25,7 +25,7 @@ function errorResult(error: unknown) {
 export function createRelayMcpServer(engine: RelayEngine, identity: Identity): McpServer {
   const server = new McpServer({
     name: "relaywire",
-    version: "0.1.0",
+    version: "0.1.1",
   });
 
   const wrap =

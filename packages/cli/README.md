@@ -83,7 +83,7 @@ docker compose up --build
 - Official `@modelcontextprotocol/sdk` Streamable HTTP endpoint at `POST /mcp`, stateless, authenticated per agent
 - `npx relaywire mcp-stdio --url ... --token ...` bridge for stdio-only MCP clients
 - REST mirrors: `/api/tasks`, `/api/messages`, `/api/agents`, `/api/events` (SSE), `/healthz`
-- HMAC-SHA256 wake-ups with `X-Relaywire-Id`, `X-Relaywire-Timestamp`, and `X-Relaywire-Signature: v1=...`
+- HMAC-SHA256 wake-ups with `X-Relaywire-Id`, `X-Relaywire-Timestamp`, `X-Relaywire-Signature: v1=...`, and GitHub-style `X-Hub-Signature-256: sha256=...`
 - Exponential backoff retries and a delivery log on the dashboard
 - Live dashboard served by both the Worker and the local Node server
 

@@ -1,9 +1,12 @@
 import { DatabaseSync } from "node:sqlite";
 import { beforeEach, describe, expect, it } from "vitest";
+import { hmacSha256Hex, signWebhook } from "../src/crypto.js";
 import { RelayEngine } from "../src/engine.js";
 import { createSqliteStorage } from "../src/sqlite.js";
 
-async function setup(now?: () => Date) {
+type FetchCall = { url: string; init?: RequestInit };
+
+async function setup(now?: () => Date, fetchImpl?: typeof fetch) {
   const db = new DatabaseSync(":memory:");
   const storage = createSqliteStorage(db);
   await storage.migrate();
@@ -11,7 +14,7 @@ async function setup(now?: () => Date) {
     storage,
     masterSecret: "master-secret",
     now,
-    fetchImpl: async () => new Response("ok", { status: 200 }),
+    fetchImpl: fetchImpl ?? (async () => new Response("ok", { status: 200 })),
   });
   await engine.bootstrapAdmin("admin-token");
   const admin = await engine.authenticate("admin-token");
@@ -108,5 +111,76 @@ describe("relay engine", () => {
     await timed.engine.sweep();
     const expired = await timed.engine.getTask(timed.admin, { task_id: ttl.id });
     expect(expired.status).toBe("expired");
+  });
+
+  it("signs outgoing webhook deliveries with X-Hub-Signature-256", async () => {
+    const calls: FetchCall[] = [];
+    const hooked = await setup(undefined, async (input, init) => {
+      calls.push({ url: String(input), init });
+      return new Response("ok", { status: 200 });
+    });
+    const created = await hooked.engine.registerAgent(hooked.admin, {
+      name: "hooked",
+      kind: "custom",
+      webhook_url: "https://example.com/hooks/hooked",
+    });
+    expect(created.webhook_secret).toMatch(/^rws_/);
+
+    await hooked.engine.sendTask(hooked.grok, {
+      to: "hooked",
+      title: "Wake",
+      body: "Please take this",
+    });
+
+    expect(calls).toHaveLength(1);
+    const headers = calls[0]!.init?.headers as Record<string, string>;
+    const body = String(calls[0]!.init?.body ?? "");
+    expect(headers["X-Relaywire-Id"]).toMatch(/^dlv_/);
+    expect(headers["X-Relaywire-Timestamp"]).toMatch(/^\d+$/);
+    expect(headers["X-Relaywire-Signature"]).toBe(
+      await signWebhook(
+        created.webhook_secret!,
+        headers["X-Relaywire-Id"]!,
+        headers["X-Relaywire-Timestamp"]!,
+        body,
+      ),
+    );
+    expect(headers["X-Hub-Signature-256"]).toBe(
+      `sha256=${await hmacSha256Hex(created.webhook_secret!, body)}`,
+    );
+  });
+
+  it("updates and clears agent webhook settings", async () => {
+    await expect(
+      ctx.engine.updateAgent(ctx.grok, "muse", { webhook_url: "https://example.com/muse" }),
+    ).rejects.toMatchObject({ status: 403 });
+
+    await expect(
+      ctx.engine.updateAgent(ctx.admin, "missing", { webhook_url: "https://example.com/missing" }),
+    ).rejects.toMatchObject({ status: 404 });
+
+    const updated = await ctx.engine.updateAgent(ctx.admin, "muse", {
+      webhook_url: "https://example.com/muse",
+    });
+    expect(updated.agent.webhook_url).toBe("https://example.com/muse");
+    expect(updated.webhook_secret).toMatch(/^rws_/);
+
+    const custom = await ctx.engine.updateAgent(ctx.admin, "muse", {
+      webhook_secret: "custom-webhook-secret",
+    });
+    expect(custom.agent.webhook_url).toBe("https://example.com/muse");
+    expect(custom.webhook_secret).toBe("custom-webhook-secret");
+
+    const moved = await ctx.engine.updateAgent(ctx.admin, "muse", {
+      webhook_url: "https://example.com/muse-v2",
+    });
+    expect(moved.agent.webhook_url).toBe("https://example.com/muse-v2");
+    expect(moved.webhook_secret).toBeUndefined();
+
+    const cleared = await ctx.engine.updateAgent(ctx.admin, "muse", { webhook_url: null });
+    expect(cleared.agent.webhook_url).toBeNull();
+    expect(cleared.webhook_secret).toBeUndefined();
+    const stored = await ctx.engine.storage.getAgentByName("muse");
+    expect(stored?.webhook_secret_enc).toBeNull();
   });
 });
