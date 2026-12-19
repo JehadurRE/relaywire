@@ -16,7 +16,8 @@ async function setup() {
   await engine.bootstrapAdmin("admin-token");
   const admin = await engine.authenticate("admin-token");
   const muse = await engine.registerAgent(admin, { name: "muse", kind: "claude" });
-  return { engine, museToken: muse.token };
+  const grok = await engine.registerAgent(admin, { name: "grok-bot", kind: "grok" });
+  return { engine, museToken: muse.token, grokToken: grok.token };
 }
 
 async function api(
@@ -94,5 +95,73 @@ describe("PATCH /api/agents/:name", () => {
       body: JSON.stringify({ webhook_url: "https://example.com/muse" }),
     });
     expect(forbidden.status).toBe(403);
+  });
+});
+
+describe("task lifecycle REST", () => {
+  let ctx: Awaited<ReturnType<typeof setup>>;
+
+  beforeEach(async () => {
+    ctx = await setup();
+  });
+
+  it("supersedes via POST /api/tasks and cancels via POST /api/tasks/:id/cancel", async () => {
+    const created = await api(ctx.engine, "/api/tasks", {
+      method: "POST",
+      token: ctx.grokToken,
+      body: JSON.stringify({ to: "muse", title: "V1", body: "old" }),
+    });
+    expect(created.status).toBe(201);
+    const original = (await created.json()) as { id: string; supersedes_task_id: string | null };
+    expect(original.supersedes_task_id).toBeNull();
+
+    const replaced = await api(ctx.engine, "/api/tasks", {
+      method: "POST",
+      token: ctx.grokToken,
+      body: JSON.stringify({
+        to: "muse",
+        title: "V2",
+        body: "new",
+        supersedes_task_id: original.id,
+      }),
+    });
+    expect(replaced.status).toBe(201);
+    const replacement = (await replaced.json()) as { id: string; supersedes_task_id: string };
+    expect(replacement.supersedes_task_id).toBe(original.id);
+
+    const fetched = await api(ctx.engine, `/api/tasks/${original.id}`, { token: ctx.grokToken });
+    expect(((await fetched.json()) as { status: string }).status).toBe("cancelled");
+
+    const cancelled = await api(ctx.engine, `/api/tasks/${replacement.id}/cancel`, {
+      method: "POST",
+      token: ctx.museToken,
+      body: "{}",
+    });
+    expect(cancelled.status).toBe(200);
+    expect(((await cancelled.json()) as { status: string }).status).toBe("cancelled");
+
+    const again = await api(ctx.engine, `/api/tasks/${replacement.id}/cancel`, {
+      method: "POST",
+      token: ctx.museToken,
+      body: "{}",
+    });
+    expect(again.status).toBe(409);
+  });
+
+  it("honours status and limit query params on GET /api/tasks", async () => {
+    for (const title of ["One", "Two", "Three"]) {
+      await api(ctx.engine, "/api/tasks", {
+        method: "POST",
+        token: ctx.grokToken,
+        body: JSON.stringify({ to: "muse", title, body: title }),
+      });
+    }
+    const listed = await api(ctx.engine, "/api/tasks?status=queued&limit=2", {
+      token: ctx.museToken,
+    });
+    expect(listed.status).toBe(200);
+    const body = (await listed.json()) as { tasks: Array<{ status: string }> };
+    expect(body.tasks).toHaveLength(2);
+    expect(body.tasks.every((task) => task.status === "queued")).toBe(true);
   });
 });

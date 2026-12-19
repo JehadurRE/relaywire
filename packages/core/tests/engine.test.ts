@@ -295,6 +295,119 @@ describe("relay engine", () => {
     expect(await hooked.engine.storage.listDeliveries(10)).toHaveLength(1);
   });
 
+  it("supersedes a queued task: cancels it, links the replacement, keeps the thread", async () => {
+    const original = await ctx.engine.sendTask(ctx.grok, {
+      to: "muse",
+      title: "Brief v1",
+      body: "old brief",
+    });
+    const replacement = await ctx.engine.sendTask(ctx.grok, {
+      to: "muse",
+      title: "Brief v2",
+      body: "new brief",
+      supersedes_task_id: original.id,
+    });
+    expect(replacement.status).toBe("queued");
+    expect(replacement.supersedes_task_id).toBe(original.id);
+    expect(replacement.thread_id).toBe(original.thread_id);
+    const cancelled = await ctx.engine.getTask(ctx.admin, { task_id: original.id });
+    expect(cancelled.status).toBe("cancelled");
+    expect(cancelled.supersedes_task_id).toBeNull();
+  });
+
+  it("supersedes a claimed task and rejects terminal, missing, and unauthorized targets", async () => {
+    const claimed = await ctx.engine.sendTask(ctx.grok, {
+      to: "muse",
+      title: "Claimed brief",
+      body: "in progress",
+    });
+    await ctx.engine.claimTask(ctx.muse, { task_id: claimed.id });
+    const replacement = await ctx.engine.sendTask(ctx.muse, {
+      to: "grok-bot",
+      title: "Replacement",
+      body: "take over",
+      supersedes_task_id: claimed.id,
+    });
+    expect(replacement.supersedes_task_id).toBe(claimed.id);
+    expect((await ctx.engine.getTask(ctx.admin, { task_id: claimed.id })).status).toBe("cancelled");
+
+    // Terminal target: 409, and no new task is created.
+    const before = (await ctx.engine.listTasks(ctx.admin, {})).length;
+    await expect(
+      ctx.engine.sendTask(ctx.grok, {
+        to: "muse",
+        title: "Too late",
+        body: "already cancelled",
+        supersedes_task_id: claimed.id,
+      }),
+    ).rejects.toMatchObject({ status: 409 });
+    await expect(
+      ctx.engine.sendTask(ctx.grok, {
+        to: "muse",
+        title: "Missing",
+        body: "no such task",
+        supersedes_task_id: "tsk_missing",
+      }),
+    ).rejects.toMatchObject({ status: 404 });
+    expect((await ctx.engine.listTasks(ctx.admin, {})).length).toBe(before);
+
+    // Unauthorized third party cannot supersede someone else's task.
+    const other = await ctx.engine.registerAgent(ctx.admin, { name: "outsider", kind: "custom" });
+    const outsider = await ctx.engine.authenticate(other.token);
+    const priv = await ctx.engine.sendTask(ctx.grok, {
+      to: "muse",
+      title: "Private",
+      body: "not yours",
+    });
+    await expect(
+      ctx.engine.sendTask(outsider, {
+        to: "muse",
+        title: "Hijack",
+        body: "replace it",
+        supersedes_task_id: priv.id,
+      }),
+    ).rejects.toMatchObject({ status: 403 });
+    expect((await ctx.engine.getTask(ctx.admin, { task_id: priv.id })).status).toBe("queued");
+  });
+
+  it("cancels queued and running tasks for participants and rejects terminal cancels", async () => {
+    const queued = await ctx.engine.sendTask(ctx.grok, {
+      to: "muse",
+      title: "Cancel me",
+      body: "queued",
+    });
+    const cancelled = await ctx.engine.cancelTask(ctx.grok, { task_id: queued.id });
+    expect(cancelled.status).toBe("cancelled");
+    await expect(ctx.engine.cancelTask(ctx.grok, { task_id: queued.id })).rejects.toMatchObject({
+      status: 409,
+    });
+
+    const running = await ctx.engine.sendTask(ctx.grok, {
+      to: "muse",
+      title: "Running",
+      body: "working",
+    });
+    await ctx.engine.claimTask(ctx.muse, { task_id: running.id });
+    await ctx.engine.updateTask(ctx.muse, { task_id: running.id, status: "running" });
+    expect((await ctx.engine.cancelTask(ctx.muse, { task_id: running.id })).status).toBe(
+      "cancelled",
+    );
+
+    const other = await ctx.engine.registerAgent(ctx.admin, { name: "bystander", kind: "custom" });
+    const bystander = await ctx.engine.authenticate(other.token);
+    const priv = await ctx.engine.sendTask(ctx.grok, {
+      to: "muse",
+      title: "Private cancel",
+      body: "not yours",
+    });
+    await expect(ctx.engine.cancelTask(bystander, { task_id: priv.id })).rejects.toMatchObject({
+      status: 403,
+    });
+    await expect(ctx.engine.cancelTask(ctx.grok, { task_id: "tsk_missing" })).rejects.toMatchObject({
+      status: 404,
+    });
+  });
+
   it("updates and clears agent webhook settings", async () => {
     await expect(
       ctx.engine.updateAgent(ctx.grok, "muse", { webhook_url: "https://example.com/muse" }),

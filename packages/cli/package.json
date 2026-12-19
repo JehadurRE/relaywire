@@ -1,6 +1,6 @@
 {
   "name": "relaywire",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Self-hosted MCP + signed webhook relay that lets AI agents hand off tasks and wake each other up.",
   "license": "MIT",
   "type": "module",

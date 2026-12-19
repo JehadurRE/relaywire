@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   hops INTEGER NOT NULL DEFAULT 0,
   max_hops INTEGER NOT NULL DEFAULT 3,
   parent_task_id TEXT,
+  supersedes_task_id TEXT,
   idempotency_key TEXT,
   lease_until TEXT,
   ttl_at TEXT,
@@ -43,6 +44,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_idempotency
 
 CREATE INDEX IF NOT EXISTS idx_tasks_inbox ON tasks(to_agent, status, priority, created_at);
 CREATE INDEX IF NOT EXISTS idx_tasks_thread ON tasks(thread_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_tasks_supersedes ON tasks(supersedes_task_id) WHERE supersedes_task_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_tasks_lease ON tasks(status, lease_until);
 CREATE INDEX IF NOT EXISTS idx_tasks_ttl ON tasks(status, ttl_at);
 
