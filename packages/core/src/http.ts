@@ -25,7 +25,7 @@ export async function handleAppRequest(request: Request, options: AppOptions): P
 
   try {
     if (url.pathname === "/healthz") {
-      return json({ ok: true, service: "relaywire", version: "0.1.0" }, 200, cors);
+      return json({ ok: true, service: "relaywire", version: "0.1.1" }, 200, cors);
     }
 
     if (url.pathname === "/mcp") {
@@ -105,6 +105,12 @@ async function handleApi(request: Request, url: URL, options: AppOptions): Promi
   const rotateMatch = url.pathname.match(/^\/api\/agents\/([^/]+)\/rotate$/);
   if (rotateMatch && request.method === "POST") {
     return json(await engine.rotateToken(identity, decodeURIComponent(rotateMatch[1]!)));
+  }
+
+  const agentMatch = url.pathname.match(/^\/api\/agents\/([^/]+)$/);
+  if (agentMatch && request.method === "PATCH") {
+    const body = await readJson(request);
+    return json(await engine.updateAgent(identity, decodeURIComponent(agentMatch[1]!), body));
   }
 
   if (url.pathname === "/api/tasks" && request.method === "GET") {
@@ -255,7 +261,7 @@ function corsHeaders(request: Request, allowed: string[]): HeadersInit {
   return {
     "access-control-allow-origin": origin,
     "access-control-allow-headers": "authorization, content-type, idempotency-key",
-    "access-control-allow-methods": "GET,POST,OPTIONS",
+    "access-control-allow-methods": "GET,POST,PATCH,OPTIONS",
     vary: "Origin",
   };
 }

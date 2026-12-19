@@ -46,6 +46,12 @@ export async function signWebhook(
   return `v1=${hex}`;
 }
 
+/** GitHub-style `X-Hub-Signature-256` value: `sha256=<lowercase hex HMAC-SHA256(secret, rawBody)>`. */
+export async function signHubSignature256(secret: string, body: string): Promise<string> {
+  const hex = await hmacSha256Hex(secret, body);
+  return `sha256=${hex}`;
+}
+
 export async function verifyWebhookSignature(options: {
   secret: string;
   id: string;

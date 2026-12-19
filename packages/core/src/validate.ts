@@ -14,6 +14,11 @@ export const registerAgentSchema = z.object({
   scopes: z.enum(["agent", "admin"]).default("agent"),
 });
 
+export const updateAgentSchema = z.object({
+  webhook_url: z.union([z.string().url().max(2048), z.null()]).optional(),
+  webhook_secret: z.string().min(1).max(512).optional(),
+});
+
 export const sendTaskSchema = z.object({
   to: nameSchema,
   title: z.string().min(1).max(200),

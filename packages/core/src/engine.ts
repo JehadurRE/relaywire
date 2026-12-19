@@ -3,6 +3,7 @@ import {
   encryptSecret,
   randomToken,
   sha256Hex,
+  signHubSignature256,
   signWebhook,
 } from "./crypto.js";
 import { RelayError } from "./errors.js";
@@ -36,6 +37,7 @@ import {
   replyTaskSchema,
   sendMessageSchema,
   sendTaskSchema,
+  updateAgentSchema,
   updateTaskSchema,
   waitForTaskSchema,
 } from "./validate.js";
@@ -78,7 +80,9 @@ export class RelayEngine {
     this.storage = options.storage;
     this.masterSecret = options.masterSecret;
     this.includeWebhookBody = options.includeWebhookBody ?? false;
-    this.fetchImpl = options.fetchImpl ?? fetch;
+    // Wrap global fetch so Workers never invoke it with `this === engine`
+    // (`Illegal invocation: function called with incorrect this reference`).
+    this.fetchImpl = options.fetchImpl ?? ((input, init) => fetch(input, init));
     this.leaseMs = options.leaseMs ?? DEFAULT_LEASE_MS;
     this.ttlMs = options.ttlMs ?? DEFAULT_TTL_MS;
     this.threadTaskCap = options.threadTaskCap ?? DEFAULT_THREAD_TASK_CAP;
@@ -177,6 +181,44 @@ export class RelayEngine {
     await this.storage.updateAgent(agent.id, { token_hash: await sha256Hex(token) });
     await this.recordEvent("agent.token_rotated", null, name, { name });
     return { name, token };
+  }
+
+  async updateAgent(identity: Identity, name: string, input: unknown) {
+    this.requireAdmin(identity);
+    const data = this.parse(updateAgentSchema, input);
+    if (data.webhook_url === undefined && data.webhook_secret === undefined) {
+      throw new RelayError(400, "invalid_input", "Provide webhook_url or webhook_secret");
+    }
+    const agent = await this.requireAgent(name);
+    const patch: Partial<AgentRecord> = {};
+    let returnedSecret: string | undefined;
+
+    if (data.webhook_url === null) {
+      patch.webhook_url = null;
+      patch.webhook_secret_enc = null;
+    } else {
+      if (data.webhook_url !== undefined) {
+        patch.webhook_url = data.webhook_url;
+      }
+      if (data.webhook_secret !== undefined) {
+        returnedSecret = data.webhook_secret;
+        patch.webhook_secret_enc = await encryptSecret(returnedSecret, this.masterSecret);
+      } else if (data.webhook_url !== undefined && !agent.webhook_secret_enc) {
+        returnedSecret = randomToken("rws");
+        patch.webhook_secret_enc = await encryptSecret(returnedSecret, this.masterSecret);
+      }
+    }
+
+    await this.storage.updateAgent(agent.id, patch);
+    const updated = (await this.storage.getAgentByName(name))!;
+    await this.recordEvent("agent.updated", null, name, {
+      name,
+      webhook_url: updated.webhook_url,
+    });
+    return {
+      agent: publicAgent(updated),
+      ...(returnedSecret ? { webhook_secret: returnedSecret } : {}),
+    };
   }
 
   async listAgents(_identity: Identity): Promise<PublicAgent[]> {
@@ -574,16 +616,18 @@ export class RelayEngine {
     const body = delivery.payload_json;
     const timestamp = String(Math.floor(this.nowFn().getTime() / 1000));
     const signature = await signWebhook(secret, delivery.id, timestamp, body);
+    const hubSignature = await signHubSignature256(secret, body);
     const attempt = delivery.attempt + 1;
     try {
       const response = await this.fetchImpl(agent.webhook_url, {
         method: "POST",
         headers: {
           "content-type": "application/json",
-          "user-agent": "relaywire/0.1.0",
+          "user-agent": "relaywire/0.1.1",
           "X-Relaywire-Id": delivery.id,
           "X-Relaywire-Timestamp": timestamp,
           "X-Relaywire-Signature": signature,
+          "X-Hub-Signature-256": hubSignature,
         },
         body,
       });
