@@ -53,12 +53,19 @@ importers:
       '@modelcontextprotocol/sdk':
         specifier: ^1.32.3
         version: 1.32.3(zod@4.6.7)
+      zod:
+        specifier: ^4.1.13
+        version: 4.6.7
+    devDependencies:
       '@relaywire/core':
         specifier: workspace:*
         version: link:../core
       '@relaywire/server':
         specifier: workspace:*
         version: link:../server
+      esbuild:
+        specifier: ^0.28.2
+        version: 0.28.2
 
   packages/core:
     dependencies:
