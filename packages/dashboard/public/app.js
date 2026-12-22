@@ -139,33 +139,86 @@ function renderTasks() {
 }
 
 function renderThread() {
-  const tasks = (state.snapshot.tasks || []).filter((task) => {
-    const selected = (state.snapshot.tasks || []).find((item) => item.id === state.selected);
-    return selected && task.thread_id === selected.thread_id;
-  });
-  const selected = (state.snapshot.tasks || []).find((item) => item.id === state.selected);
+  const allTasks = state.snapshot.tasks || [];
+  const selected = allTasks.find((item) => item.id === state.selected);
   if (!selected) {
     threadEl.hidden = true;
     return;
   }
+  const tasks = allTasks
+    .filter((task) => task.thread_id === selected.thread_id)
+    .sort((a, b) => a.created_at.localeCompare(b.created_at));
+  const events = state.snapshot.events || [];
   threadEl.hidden = false;
   threadTitle.textContent = selected.title;
   threadBody.innerHTML = tasks
-    .sort((a, b) => a.created_at.localeCompare(b.created_at))
-    .map(
-      (task) => `<section>
+    .map((task) => {
+      const supersededBy = allTasks.find((item) => item.supersedes_task_id === task.id);
+      const taskEvents = events
+        .filter((event) => event.task_id === task.id)
+        .sort((a, b) => a.created_at.localeCompare(b.created_at));
+      const lineage = [
+        task.supersedes_task_id
+          ? `supersedes <button type="button" class="task-link" data-task-id="${escapeHtml(task.supersedes_task_id)}">${escapeHtml(task.supersedes_task_id)}</button>`
+          : "",
+        supersededBy
+          ? `superseded by <button type="button" class="task-link" data-task-id="${escapeHtml(supersededBy.id)}">${escapeHtml(supersededBy.id)}</button>`
+          : "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      const claimLine = [
+        task.claim_generation ? `claim #${task.claim_generation}` : "",
+        task.accepted_claim_generation != null
+          ? `accepted claim #${task.accepted_claim_generation}`
+          : "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      return `<section>
         <div class="row">
           <strong>${escapeHtml(task.from_agent)} → ${escapeHtml(task.to_agent)}</strong>
           <span class="badge ${escapeHtml(task.status)}">${escapeHtml(task.status)}</span>
         </div>
+        <p class="meta"><span class="badge task-id">${escapeHtml(task.id)}</span> hop ${task.hops}/${task.max_hops}${claimLine ? ` · ${escapeHtml(claimLine)}` : ""}</p>
+        ${lineage ? `<p class="meta">${lineage}</p>` : ""}
         <p>${escapeHtml(task.body)}</p>
-        <p class="meta">hop ${task.hops}/${task.max_hops} · ${escapeHtml(task.id)}${task.supersedes_task_id ? ` · supersedes ${escapeHtml(task.supersedes_task_id)}` : ""}</p>
         ${task.payload_json ? `<p class="meta">payload</p><pre>${escapeHtml(pretty(task.payload_json))}</pre>` : ""}
         ${task.result_json ? `<p class="meta">result</p><pre>${escapeHtml(pretty(task.result_json))}</pre>` : ""}
         ${task.error ? `<p class="error">${escapeHtml(task.error)}</p>` : ""}
-      </section>`,
-    )
+        ${taskEvents.length ? `<ul class="events">${taskEvents.map((event) => renderEvent(event)).join("")}</ul>` : ""}
+      </section>`;
+    })
     .join("");
+  for (const link of threadBody.querySelectorAll(".task-link")) {
+    link.addEventListener("click", () => {
+      state.selected = link.getAttribute("data-task-id");
+      renderTasks();
+    });
+  }
+}
+
+function renderEvent(event) {
+  let data = {};
+  try {
+    data = JSON.parse(event.data_json || "{}");
+  } catch {
+    data = {};
+  }
+  const rejected =
+    event.type === "task.completion_rejected" || event.type === "task.stale_write_rejected";
+  const detail = rejected
+    ? ` · rejected${data.reason ? ` (${escapeHtml(data.reason)})` : ""}${data.active_claim_generation != null ? ` · active claim #${escapeHtml(data.active_claim_generation)}` : ""}${data.attempted_by ? ` · attempted by ${escapeHtml(data.attempted_by)}` : ""}`
+    : event.type === "task.claimed" && data.claim_generation != null
+      ? ` · claim #${escapeHtml(data.claim_generation)}`
+      : event.type === "task.completed" && data.accepted_claim_generation != null
+        ? ` · accepted claim #${escapeHtml(data.accepted_claim_generation)}`
+        : "";
+  return `<li class="event${rejected ? " rejected" : ""}">
+    <span class="badge task-id">${escapeHtml(event.task_id || "")}</span>
+    <span>${escapeHtml(event.type)}</span>
+    <span class="when">${escapeHtml(event.agent || "")} · ${escapeHtml(event.created_at)}${detail}</span>
+  </li>`;
 }
 
 function renderDeliveries() {

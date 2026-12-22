@@ -31,8 +31,19 @@ export interface Storage {
   getTaskByIdempotency(fromAgent: string, key: string): Promise<TaskRecord | null>;
   listTasks(filter: TaskFilter): Promise<TaskRecord[]>;
   updateTask(id: string, patch: Partial<TaskRecord>): Promise<void>;
-  claimTask(id: string, agent: string, leaseUntil: string, now: string): Promise<TaskRecord | null>;
-  claimNextTask(agent: string, leaseUntil: string, now: string): Promise<TaskRecord | null>;
+  claimTask(
+    id: string,
+    agent: string,
+    leaseUntil: string,
+    now: string,
+    claimToken: string,
+  ): Promise<TaskRecord | null>;
+  claimNextTask(
+    agent: string,
+    leaseUntil: string,
+    now: string,
+    claimToken: string,
+  ): Promise<TaskRecord | null>;
   countThreadTasks(threadId: string): Promise<number>;
   releaseExpiredLeases(now: string): Promise<TaskRecord[]>;
   expireTtlTasks(now: string): Promise<TaskRecord[]>;

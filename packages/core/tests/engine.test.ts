@@ -441,4 +441,159 @@ describe("relay engine", () => {
     const stored = await ctx.engine.storage.getAgentByName("muse");
     expect(stored?.webhook_secret_enc).toBeNull();
   });
+
+  it("fences stale claims after lease expiry: late complete is 409 + audited, new claim wins", async () => {
+    let current = new Date("2026-12-22T00:00:00.000Z");
+    const timed = await setup(() => current);
+    const task = await timed.engine.sendTask(timed.grok, {
+      to: "muse",
+      title: "Fencing race",
+      body: "two workers",
+    });
+    expect(task.claim_generation).toBe(0);
+    expect(task.claim_token).toBeNull();
+
+    const first = await timed.engine.claimTask(timed.muse, { task_id: task.id });
+    expect(first.claim_generation).toBe(1);
+    expect(first.claim_token).toMatch(/^clm_/);
+
+    // Lease expires, sweep returns it to queued and clears the active token.
+    current = new Date("2026-12-22T00:06:00.000Z");
+    await timed.engine.sweep();
+    const released = await timed.engine.getTask(timed.admin, { task_id: task.id });
+    expect(released.status).toBe("queued");
+    expect(released.claim_generation).toBe(1);
+    expect(released.claim_token).toBeNull();
+
+    // Worker 1's late write while queued is rejected and audited.
+    await expect(
+      timed.engine.completeTask(timed.muse, {
+        task_id: task.id,
+        result: { stale: true },
+        claim_token: first.claim_token!,
+      }),
+    ).rejects.toMatchObject({ status: 409, code: "conflict" });
+
+    const second = await timed.engine.claimTask(timed.muse, { task_id: task.id });
+    expect(second.claim_generation).toBe(2);
+    expect(second.claim_token).toMatch(/^clm_/);
+    expect(second.claim_token).not.toBe(first.claim_token);
+
+    // Worker 1 retries after worker 2 claimed: still fenced out.
+    await expect(
+      timed.engine.completeTask(timed.muse, {
+        task_id: task.id,
+        result: { stale: true },
+        claim_token: first.claim_token!,
+      }),
+    ).rejects.toMatchObject({ status: 409 });
+    await expect(
+      timed.engine.updateTask(timed.muse, {
+        task_id: task.id,
+        status: "running",
+        claim_token: first.claim_token!,
+      }),
+    ).rejects.toMatchObject({ status: 409 });
+    await expect(
+      timed.engine.failTask(timed.muse, {
+        task_id: task.id,
+        error: "stale fail",
+        claim_token: first.claim_token!,
+      }),
+    ).rejects.toMatchObject({ status: 409 });
+
+    const done = await timed.engine.completeTask(timed.muse, {
+      task_id: task.id,
+      result: { ok: true },
+      claim_token: second.claim_token!,
+    });
+    expect(done.status).toBe("done");
+    expect(done.accepted_claim_generation).toBe(2);
+    expect(done.accepted_claim_token).toBe(second.claim_token);
+
+    const events = await timed.engine.storage.latestEvents(50);
+    const rejected = events.filter((event) => event.type === "task.completion_rejected");
+    expect(rejected.length).toBeGreaterThanOrEqual(2);
+    const last = JSON.parse(rejected[rejected.length - 1]!.data_json);
+    expect(last).toMatchObject({
+      task_id: task.id,
+      attempted_claim_token: first.claim_token,
+      active_claim_token: second.claim_token,
+      active_claim_generation: 2,
+      reason: "stale_claim_token",
+      attempted_by: "muse",
+    });
+    expect(events.some((event) => event.type === "task.stale_write_rejected")).toBe(true);
+    const claimedEvents = events.filter((event) => event.type === "task.claimed");
+    expect(JSON.parse(claimedEvents[0]!.data_json)).toMatchObject({
+      claim_generation: 1,
+      claim_token: first.claim_token,
+    });
+    const completed = events.find((event) => event.type === "task.completed");
+    expect(JSON.parse(completed!.data_json)).toMatchObject({
+      accepted_claim_generation: 2,
+      accepted_claim_token: second.claim_token,
+    });
+  });
+
+  it("rejects and audits a late complete on a superseded task", async () => {
+    const original = await ctx.engine.sendTask(ctx.grok, {
+      to: "muse",
+      title: "Brief v1",
+      body: "old brief",
+    });
+    const claimed = await ctx.engine.claimTask(ctx.muse, { task_id: original.id });
+    const replacement = await ctx.engine.sendTask(ctx.grok, {
+      to: "muse",
+      title: "Brief v2",
+      body: "new brief",
+      supersedes_task_id: original.id,
+    });
+    expect(replacement.supersedes_task_id).toBe(original.id);
+    expect((await ctx.engine.getTask(ctx.admin, { task_id: original.id })).status).toBe(
+      "cancelled",
+    );
+
+    await expect(
+      ctx.engine.completeTask(ctx.muse, {
+        task_id: original.id,
+        result: { late: true },
+        claim_token: claimed.claim_token!,
+      }),
+    ).rejects.toMatchObject({ status: 409 });
+
+    const events = await ctx.engine.storage.latestEvents(50);
+    const rejected = events.filter(
+      (event) => event.type === "task.completion_rejected" && event.task_id === original.id,
+    );
+    expect(rejected).toHaveLength(1);
+    expect(JSON.parse(rejected[0]!.data_json)).toMatchObject({
+      task_id: original.id,
+      attempted_claim_token: claimed.claim_token,
+      active_claim_generation: 1,
+      attempted_by: "muse",
+    });
+  });
+
+  it("keeps backward compatibility when claim_token is omitted", async () => {
+    const task = await ctx.engine.sendTask(ctx.grok, {
+      to: "muse",
+      title: "Legacy client",
+      body: "no fencing token",
+    });
+    const claimed = await ctx.engine.claimTask(ctx.muse, { task_id: task.id });
+    expect(claimed.claim_generation).toBe(1);
+    const running = await ctx.engine.updateTask(ctx.muse, {
+      task_id: task.id,
+      status: "running",
+    });
+    expect(running.status).toBe("running");
+    const done = await ctx.engine.completeTask(ctx.muse, {
+      task_id: task.id,
+      result: { ok: true },
+    });
+    expect(done.status).toBe("done");
+    expect(done.accepted_claim_generation).toBe(1);
+    expect(done.accepted_claim_token).toBe(claimed.claim_token);
+  });
 });

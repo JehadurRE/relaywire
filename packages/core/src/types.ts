@@ -35,6 +35,10 @@ export type TaskRecord = {
   max_hops: number;
   parent_task_id: string | null;
   supersedes_task_id: string | null;
+  claim_generation: number;
+  claim_token: string | null;
+  accepted_claim_generation: number | null;
+  accepted_claim_token: string | null;
   idempotency_key: string | null;
   lease_until: string | null;
   ttl_at: string | null;

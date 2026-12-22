@@ -15,11 +15,11 @@ function runCli(args: string[]) {
 }
 
 describe("relaywire CLI", () => {
-  it("prints relaywire 0.1.3 for --version and -v", () => {
+  it("prints relaywire 0.1.4 for --version and -v", () => {
     for (const flag of ["--version", "-v"]) {
       const result = runCli([flag]);
       expect(result.status).toBe(0);
-      expect(result.stdout.trim()).toBe("relaywire 0.1.3");
+      expect(result.stdout.trim()).toBe("relaywire 0.1.4");
     }
   });
 

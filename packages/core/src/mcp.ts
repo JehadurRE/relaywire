@@ -25,7 +25,7 @@ function errorResult(error: unknown) {
 export function createRelayMcpServer(engine: RelayEngine, identity: Identity): McpServer {
   const server = new McpServer({
     name: "relaywire",
-    version: "0.1.3",
+    version: "0.1.4",
   });
 
   const wrap =
@@ -81,7 +81,7 @@ export function createRelayMcpServer(engine: RelayEngine, identity: Identity): M
   server.registerTool(
     "claim_task",
     {
-      description: "Claim a queued inbox task. Omit task_id to claim the next available task.",
+      description: "Claim a queued inbox task. Omit task_id to claim the next available task. Returns claim_generation and a fresh claim_token fencing token; pass that claim_token to update_task/complete_task/fail_task so stale writes from an earlier claim are rejected with 409.",
       inputSchema: { task_id: z.string().optional() },
     },
     wrap((input) => engine.claimTask(identity, input)),
@@ -90,11 +90,12 @@ export function createRelayMcpServer(engine: RelayEngine, identity: Identity): M
   server.registerTool(
     "update_task",
     {
-      description: "Mark a claimed task as running and optionally leave a note.",
+      description: "Mark a claimed task as running and optionally leave a note. Pass the claim_token from claim_task; a stale token is rejected with 409 and logged.",
       inputSchema: {
         task_id: z.string(),
         status: z.enum(["running", "claimed"]),
         note: z.string().optional(),
+        claim_token: z.string().optional(),
       },
     },
     wrap((input) => engine.updateTask(identity, input)),
@@ -103,8 +104,8 @@ export function createRelayMcpServer(engine: RelayEngine, identity: Identity): M
   server.registerTool(
     "complete_task",
     {
-      description: "Complete a claimed or running task with a result.",
-      inputSchema: { task_id: z.string(), result: z.unknown() },
+      description: "Complete a claimed or running task with a result. Pass the claim_token from claim_task; a stale token (lease expired and re-claimed, or task superseded) is rejected with 409 and logged as task.completion_rejected.",
+      inputSchema: { task_id: z.string(), result: z.unknown(), claim_token: z.string().optional() },
     },
     wrap((input) => engine.completeTask(identity, input)),
   );
@@ -112,8 +113,8 @@ export function createRelayMcpServer(engine: RelayEngine, identity: Identity): M
   server.registerTool(
     "fail_task",
     {
-      description: "Fail a claimed or running task.",
-      inputSchema: { task_id: z.string(), error: z.string() },
+      description: "Fail a claimed or running task. Pass the claim_token from claim_task; a stale token is rejected with 409 and logged.",
+      inputSchema: { task_id: z.string(), error: z.string(), claim_token: z.string().optional() },
     },
     wrap((input) => engine.failTask(identity, input)),
   );

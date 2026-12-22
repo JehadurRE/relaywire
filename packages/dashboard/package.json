@@ -1,6 +1,6 @@
 {
   "name": "@relaywire/dashboard",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "private": true,
   "scripts": {
     "build": "node ../../scripts/copy-fonts.mjs",

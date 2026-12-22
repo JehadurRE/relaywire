@@ -276,6 +276,10 @@ export class RelayEngine {
       max_hops: maxHops,
       parent_task_id: null,
       supersedes_task_id: superseded ? superseded.id : null,
+      claim_generation: 0,
+      claim_token: null,
+      accepted_claim_generation: null,
+      accepted_claim_token: null,
       idempotency_key: data.idempotency_key ?? null,
       lease_until: null,
       ttl_at: addMs(now, ttlMs),
@@ -307,9 +311,10 @@ export class RelayEngine {
     const actor = this.requireAgentIdentity(identity);
     const now = this.now();
     const leaseUntil = addMs(now, this.leaseMs);
+    const claimToken = createId("clm");
     const claimed = data.task_id
-      ? await this.storage.claimTask(data.task_id, actor, leaseUntil, now)
-      : await this.storage.claimNextTask(actor, leaseUntil, now);
+      ? await this.storage.claimTask(data.task_id, actor, leaseUntil, now, claimToken)
+      : await this.storage.claimNextTask(actor, leaseUntil, now, claimToken);
     if (!claimed) throw new RelayError(404, "not_found", "No claimable task");
     await this.recordEvent("task.claimed", claimed.id, actor, taskSummary(claimed));
     return presentTask(claimed);
@@ -318,7 +323,7 @@ export class RelayEngine {
   async updateTask(identity: Identity, input: unknown) {
     const data = this.parse(updateTaskSchema, input);
     const task = await this.requireOwnedTask(identity, data.task_id, "assignee");
-    this.assertOpen(task);
+    await this.assertFencing(identity, task, data.claim_token, "update");
     const now = this.now();
     const patch: Partial<TaskRecord> = {
       status: data.status,
@@ -350,13 +355,15 @@ export class RelayEngine {
   async completeTask(identity: Identity, input: unknown) {
     const data = this.parse(completeTaskSchema, input);
     const task = await this.requireOwnedTask(identity, data.task_id, "assignee");
-    this.assertOpen(task);
+    await this.assertFencing(identity, task, data.claim_token, "complete");
     const resultJson = this.payload(data.result) ?? "null";
     const now = this.now();
     await this.storage.updateTask(task.id, {
       status: "done",
       result_json: resultJson,
       lease_until: null,
+      accepted_claim_generation: task.claim_generation,
+      accepted_claim_token: data.claim_token ?? task.claim_token,
       updated_at: now,
     });
     const updated = (await this.storage.getTask(task.id))!;
@@ -379,7 +386,7 @@ export class RelayEngine {
   async failTask(identity: Identity, input: unknown) {
     const data = this.parse(failTaskSchema, input);
     const task = await this.requireOwnedTask(identity, data.task_id, "assignee");
-    this.assertOpen(task);
+    await this.assertFencing(identity, task, data.claim_token, "fail");
     const now = this.now();
     await this.storage.updateTask(task.id, {
       status: "failed",
@@ -551,6 +558,10 @@ export class RelayEngine {
       max_hops: parent.max_hops,
       parent_task_id: parent.id,
       supersedes_task_id: null,
+      claim_generation: 0,
+      claim_token: null,
+      accepted_claim_generation: null,
+      accepted_claim_token: null,
       idempotency_key: null,
       lease_until: null,
       ttl_at: addMs(now, this.ttlMs),
@@ -612,6 +623,7 @@ export class RelayEngine {
     await this.storage.updateTask(task.id, {
       status: "cancelled",
       lease_until: null,
+      claim_token: null,
       updated_at: now,
     });
     const updated = (await this.storage.getTask(task.id))!;
@@ -721,7 +733,7 @@ export class RelayEngine {
         method: "POST",
         headers: {
           "content-type": "application/json",
-          "user-agent": "relaywire/0.1.3",
+          "user-agent": "relaywire/0.1.4",
           "X-Relaywire-Id": delivery.id,
           "X-Relaywire-Timestamp": timestamp,
           "X-Relaywire-Signature": signature,
@@ -837,13 +849,55 @@ export class RelayEngine {
     }
   }
 
-  private assertOpen(task: TaskRecord): void {
-    if (TERMINAL_STATUSES.includes(task.status) || task.status === "queued") {
-      if (task.status === "queued") {
-        throw new RelayError(409, "conflict", "Claim the task before updating it");
-      }
-      throw new RelayError(409, "conflict", `Task is ${task.status}`);
+  /**
+   * Fencing gate for update/complete/fail. A supplied claim_token must match
+   * the active claim; a stale token (lease expired and re-claimed, task
+   * superseded/cancelled, or task back in queued) is rejected with 409 and
+   * logged as a visible audit event. Omitting claim_token keeps the
+   * pre-v0.1.4 behaviour for claimed/running tasks (backward compatible),
+   * but writes to queued/terminal tasks are still rejected and logged.
+   */
+  private async assertFencing(
+    identity: Identity,
+    task: TaskRecord,
+    attemptedToken: string | undefined,
+    action: "update" | "complete" | "fail",
+  ): Promise<void> {
+    const open = task.status === "claimed" || task.status === "running";
+    const tokenMismatch =
+      attemptedToken !== undefined && attemptedToken !== task.claim_token;
+    if (open && !tokenMismatch) return;
+    const reason = tokenMismatch
+      ? "stale_claim_token"
+      : task.status === "queued"
+        ? "task_queued"
+        : `task_${task.status}`;
+    await this.recordEvent(
+      action === "complete" ? "task.completion_rejected" : "task.stale_write_rejected",
+      task.id,
+      this.actorName(identity),
+      {
+        task_id: task.id,
+        action,
+        attempted_claim_token: attemptedToken ?? null,
+        active_claim_token: task.claim_token,
+        active_claim_generation: task.claim_generation,
+        reason,
+        attempted_by: this.actorName(identity),
+        status: task.status,
+      },
+    );
+    if (tokenMismatch) {
+      throw new RelayError(
+        409,
+        "conflict",
+        `Stale claim_token: task is at claim #${task.claim_generation} (${task.status}); re-claim before writing`,
+      );
     }
+    if (task.status === "queued") {
+      throw new RelayError(409, "conflict", "Claim the task before updating it");
+    }
+    throw new RelayError(409, "conflict", `Task is ${task.status}`);
   }
 
   private assertHops(hops: number, maxHops: number): void {
@@ -896,6 +950,10 @@ function taskSummary(task: TaskRecord) {
     status: task.status,
     hops: task.hops,
     max_hops: task.max_hops,
+    claim_generation: task.claim_generation,
+    claim_token: task.claim_token,
+    accepted_claim_generation: task.accepted_claim_generation,
+    accepted_claim_token: task.accepted_claim_token,
   };
 }
 
