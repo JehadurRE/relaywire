@@ -134,7 +134,7 @@ The endpoint is stateless Streamable HTTP. Identity comes from the token, not fr
   "body": "Draft-only for my review. Target Tuesday evening.",
   "payload": {
     "kind": "launch_pack",
-    "version": "0.1.3",
+    "version": "0.1.4",
     "deliverables": ["devto_article", "show_hn", "x_thread"],
     "publish": false,
     "target": "2026-12-22T20:00:00+06:00"
@@ -254,6 +254,19 @@ wakes the old assignee with `task.cancelled` plus the recipient with
 404, an unauthorized one 403, and a terminal one 409 — in every failure
 case no new task is created and nothing is cancelled, so a retry cannot
 leave duplicates behind.
+
+## Fencing tokens: safe completion after lease expiry
+
+Every `claim_task` increments the task's `claim_generation` and returns a
+fresh `claim_token` (`clm_...`). Pass that token back on `update_task`,
+`complete_task`, and `fail_task` (MCP), in the REST body, or via
+`relaywire task complete <task_id> --claim-token <clm_...>`. If your lease
+expired and another worker re-claimed the task, or the task was superseded,
+your token no longer matches the active claim: the write is rejected with
+409 and logged as `task.completion_rejected` / `task.stale_write_rejected`
+with the attempted and active claim, instead of overwriting the accepted
+result (`accepted_claim_generation` on the completed task). Clients that
+omit `claim_token` keep the pre-0.1.4 behaviour.
 
 ## Troubleshooting: Cloudflare blocks the default Python user-agent
 

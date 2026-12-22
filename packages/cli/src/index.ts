@@ -19,7 +19,7 @@ import { runStdioBridge } from "./mcp-stdio.js";
 const VERSION = readCliVersion();
 
 const TASK_USAGE =
-  "Usage: relaywire task list [--status queued|claimed|completed|failed|canceled] [--limit N] | relaywire task complete <task_id> [--result <json>] | relaywire task cancel <task_id> (all accept [--relay <url>] [--token <token> | --from <agent>])";
+  "Usage: relaywire task list [--status queued|claimed|completed|failed|canceled] [--limit N] | relaywire task complete <task_id> [--result <json>] [--claim-token <clm_...>] | relaywire task cancel <task_id> (all accept [--relay <url>] [--token <token> | --from <agent>])";
 
 // User-facing status names mapped to internal task statuses.
 const TASK_STATUS_MAP: Record<string, string> = {
@@ -98,7 +98,7 @@ Usage:
   relaywire token rotate <name>
   relaywire send --from <agent> --to <agent> --title <title> --body <body>
   relaywire task list [--status queued|claimed|completed|failed|canceled] [--limit N] [--relay <url>] [--token <token> | --from <agent>]
-  relaywire task complete <task_id> [--result <json>] [--relay <url>] [--token <token> | --from <agent>]
+  relaywire task complete <task_id> [--result <json>] [--claim-token <clm_...>] [--relay <url>] [--token <token> | --from <agent>]
   relaywire task cancel <task_id> [--relay <url>] [--token <token> | --from <agent>]
   relaywire tasks
   relaywire tail
@@ -331,22 +331,30 @@ async function task(rest: string[]) {
       }
     }
     const { url, tokenValue } = resolveRelayAuth(args);
+    let claimToken = flag(args, "--claim-token");
     if (sub === "complete") {
       // Completing requires a claimed/running task; claim a queued task
-      // first so the CLI works in one step for the assignee.
+      // first so the CLI works in one step for the assignee. Pass the
+      // fencing claim_token through so a stale claim cannot complete.
       const current = (await api(url, tokenValue, `/api/tasks/${encodeURIComponent(taskId)}`)) as {
         status?: string;
+        claim_token?: string | null;
       };
       if (current.status === "queued") {
-        await api(url, tokenValue, `/api/tasks/${encodeURIComponent(taskId)}/claim`, {
+        const claimed = (await api(url, tokenValue, `/api/tasks/${encodeURIComponent(taskId)}/claim`, {
           method: "POST",
           body: "{}",
-        });
+        })) as { claim_token?: string | null };
+        claimToken = claimToken ?? claimed.claim_token ?? undefined;
+      } else {
+        claimToken = claimToken ?? current.claim_token ?? undefined;
       }
     }
     const data = await api(url, tokenValue, `/api/tasks/${encodeURIComponent(taskId)}/${sub}`, {
       method: "POST",
-      body: JSON.stringify(sub === "complete" ? { result } : {}),
+      body: JSON.stringify(
+        sub === "complete" ? { result, ...(claimToken ? { claim_token: claimToken } : {}) } : {},
+      ),
     });
     console.log(JSON.stringify(data, null, 2));
     return;
@@ -543,7 +551,7 @@ function readCliVersion(): string {
       // try the next candidate
     }
   }
-  return "0.1.3";
+  return "0.1.4";
 }
 
 function existsConfig(): RelaywireConfig {

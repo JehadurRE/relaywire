@@ -25,7 +25,7 @@ export async function handleAppRequest(request: Request, options: AppOptions): P
 
   try {
     if (url.pathname === "/healthz") {
-      return json({ ok: true, service: "relaywire", version: "0.1.3" }, 200, cors);
+      return json({ ok: true, service: "relaywire", version: "0.1.4" }, 200, cors);
     }
 
     if (url.pathname === "/mcp") {

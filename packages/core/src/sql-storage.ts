@@ -9,7 +9,7 @@ import type {
   TaskRecord,
 } from "./types.js";
 
-const TASK_COLUMNS = `id, thread_id, from_agent, to_agent, title, body, payload_json, status, priority, hops, max_hops, parent_task_id, supersedes_task_id, idempotency_key, lease_until, ttl_at, result_json, error, created_at, updated_at`;
+const TASK_COLUMNS = `id, thread_id, from_agent, to_agent, title, body, payload_json, status, priority, hops, max_hops, parent_task_id, supersedes_task_id, claim_generation, claim_token, accepted_claim_generation, accepted_claim_token, idempotency_key, lease_until, ttl_at, result_json, error, created_at, updated_at`;
 
 export class SqlStorage implements Storage {
   constructor(private readonly db: SqlDriver) {}
@@ -29,6 +29,19 @@ export class SqlStorage implements Storage {
       await this.db.run("ALTER TABLE tasks ADD COLUMN supersedes_task_id TEXT");
     } catch {
       // No tasks table yet, or the column already exists.
+    }
+    // v0.1.4 added per-claim fencing tokens, same guarded pattern.
+    for (const column of [
+      "claim_generation INTEGER NOT NULL DEFAULT 0",
+      "claim_token TEXT",
+      "accepted_claim_generation INTEGER",
+      "accepted_claim_token TEXT",
+    ]) {
+      try {
+        await this.db.run(`ALTER TABLE tasks ADD COLUMN ${column}`);
+      } catch {
+        // No tasks table yet, or the column already exists.
+      }
     }
     const statements = SCHEMA_SQL.split(";")
       .map((part) => part.trim())
@@ -90,7 +103,7 @@ export class SqlStorage implements Storage {
 
   async insertTask(task: TaskRecord): Promise<void> {
     await this.db.run(
-      `INSERT INTO tasks(${TASK_COLUMNS}) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO tasks(${TASK_COLUMNS}) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         task.id,
         task.thread_id,
@@ -105,6 +118,10 @@ export class SqlStorage implements Storage {
         task.max_hops,
         task.parent_task_id,
         task.supersedes_task_id,
+        task.claim_generation,
+        task.claim_token,
+        task.accepted_claim_generation,
+        task.accepted_claim_token,
         task.idempotency_key,
         task.lease_until,
         task.ttl_at,
@@ -163,25 +180,35 @@ export class SqlStorage implements Storage {
     agent: string,
     leaseUntil: string,
     now: string,
+    claimToken: string,
   ): Promise<TaskRecord | null> {
-    await this.db.run(
-      `UPDATE tasks SET status = 'claimed', lease_until = ?, updated_at = ?
+    // Fencing: every successful claim bumps the monotonic generation and
+    // installs a fresh token, so writes from any earlier claim are stale.
+    const result = await this.db.run(
+      `UPDATE tasks SET status = 'claimed', lease_until = ?, updated_at = ?,
+         claim_generation = claim_generation + 1, claim_token = ?
        WHERE id = ? AND to_agent = ? AND status = 'queued'`,
-      [leaseUntil, now, id, agent],
+      [leaseUntil, now, claimToken, id, agent],
     );
+    if (!result.changes) return null;
     const task = await this.getTask(id);
     if (!task || task.status !== "claimed" || task.to_agent !== agent) return null;
     return task;
   }
 
-  async claimNextTask(agent: string, leaseUntil: string, now: string): Promise<TaskRecord | null> {
+  async claimNextTask(
+    agent: string,
+    leaseUntil: string,
+    now: string,
+    claimToken: string,
+  ): Promise<TaskRecord | null> {
     const next = await this.db.get<TaskRecord>(
       `SELECT * FROM tasks WHERE to_agent = ? AND status = 'queued'
        ORDER BY priority DESC, created_at ASC LIMIT 1`,
       [agent],
     );
     if (!next) return null;
-    return this.claimTask(next.id, agent, leaseUntil, now);
+    return this.claimTask(next.id, agent, leaseUntil, now, claimToken);
   }
 
   async countThreadTasks(threadId: string): Promise<number> {
@@ -199,11 +226,17 @@ export class SqlStorage implements Storage {
     );
     if (expired.length === 0) return [];
     await this.db.run(
-      `UPDATE tasks SET status = 'queued', lease_until = NULL, updated_at = ?
+      `UPDATE tasks SET status = 'queued', lease_until = NULL, claim_token = NULL, updated_at = ?
        WHERE status IN ('claimed', 'running') AND lease_until IS NOT NULL AND lease_until < ?`,
       [now, now],
     );
-    return expired.map((task) => ({ ...task, status: "queued", lease_until: null, updated_at: now }));
+    return expired.map((task) => ({
+      ...task,
+      status: "queued" as const,
+      lease_until: null,
+      claim_token: null,
+      updated_at: now,
+    }));
   }
 
   async expireTtlTasks(now: string): Promise<TaskRecord[]> {
@@ -213,11 +246,17 @@ export class SqlStorage implements Storage {
     );
     if (expired.length === 0) return [];
     await this.db.run(
-      `UPDATE tasks SET status = 'expired', lease_until = NULL, updated_at = ?
+      `UPDATE tasks SET status = 'expired', lease_until = NULL, claim_token = NULL, updated_at = ?
        WHERE status IN ('queued', 'claimed', 'running') AND ttl_at IS NOT NULL AND ttl_at < ?`,
       [now, now],
     );
-    return expired.map((task) => ({ ...task, status: "expired", lease_until: null, updated_at: now }));
+    return expired.map((task) => ({
+      ...task,
+      status: "expired" as const,
+      lease_until: null,
+      claim_token: null,
+      updated_at: now,
+    }));
   }
 
   async listStuckTasks(now: string): Promise<TaskRecord[]> {

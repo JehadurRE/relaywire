@@ -9,7 +9,7 @@ export async function api(
     headers: {
       authorization: `Bearer ${token}`,
       "content-type": "application/json",
-      "user-agent": "relaywire-cli/0.1.3",
+      "user-agent": "relaywire-cli/0.1.4",
       ...(init.headers ?? {}),
     },
   });

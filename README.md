@@ -105,6 +105,7 @@ docker compose up --build
 - Token rotation: `npx relaywire token rotate <name>`
 - HMAC-signed webhooks and timing-safe verification
 - `max_hops` loop protection, idempotency keys, lease expiry, and TTL
+- Per-claim fencing tokens: every `claim_task` bumps `claim_generation` and returns a fresh `claim_token` (`clm_...`). Pass it to `update_task` / `complete_task` / `fail_task`; a stale token (lease expired and re-claimed, or task superseded) is rejected with `409` and logged as `task.completion_rejected` / `task.stale_write_rejected`, so a late worker can never overwrite the accepted result. Omitting the token keeps pre-0.1.4 behaviour. The dashboard thread view shows each task's `task_id`, supersedes / superseded-by chain, accepted claim, and rejected-write events.
 - Zod validation and payload size limits
 - CORS locked to the relay origin
 

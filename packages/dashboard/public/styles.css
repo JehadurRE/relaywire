@@ -179,3 +179,33 @@ pre {
   .desk { grid-template-columns: 1fr; }
   .col { border-right: 0; border-bottom: 1px solid var(--line); }
 }
+
+.badge.task-id {
+  color: var(--copper);
+  text-transform: none;
+  letter-spacing: 0;
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+}
+.task-link {
+  width: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--copper);
+  font: inherit;
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.events { list-style: none; margin: 10px 0 0; padding: 0; }
+.event {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+}
+.event.rejected { color: var(--alert); }

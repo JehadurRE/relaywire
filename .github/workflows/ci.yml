@@ -25,7 +25,7 @@ jobs:
       - name: Pack and smoke-test standalone CLI
         run: |
           pnpm --filter relaywire pack --pack-destination /tmp
-          tar -xOf /tmp/relaywire-0.1.3.tgz package/package.json | node -e '
+          tar -xOf /tmp/relaywire-0.1.4.tgz package/package.json | node -e '
             const pkg = JSON.parse(require("fs").readFileSync(0, "utf8"));
             const names = Object.keys({
               ...pkg.dependencies,
@@ -39,14 +39,14 @@ jobs:
               process.exit(1);
             }
           '
-          tar -tzf /tmp/relaywire-0.1.3.tgz | grep -qx 'package/README.md'
-          tar -tzf /tmp/relaywire-0.1.3.tgz | grep -qx 'package/LICENSE'
-          tar -tzf /tmp/relaywire-0.1.3.tgz | grep -qx 'package/dashboard/index.html'
-          tar -tzf /tmp/relaywire-0.1.3.tgz | grep -qx 'package/dist/index.js'
+          tar -tzf /tmp/relaywire-0.1.4.tgz | grep -qx 'package/README.md'
+          tar -tzf /tmp/relaywire-0.1.4.tgz | grep -qx 'package/LICENSE'
+          tar -tzf /tmp/relaywire-0.1.4.tgz | grep -qx 'package/dashboard/index.html'
+          tar -tzf /tmp/relaywire-0.1.4.tgz | grep -qx 'package/dist/index.js'
           rm -rf /tmp/relaywire-smoke
           mkdir -p /tmp/relaywire-smoke
           cd /tmp/relaywire-smoke
           npm init -y
-          npm install /tmp/relaywire-0.1.3.tgz
+          npm install /tmp/relaywire-0.1.4.tgz
           ./node_modules/.bin/relaywire --help
           ./node_modules/.bin/relaywire --version

@@ -35,20 +35,25 @@ export const claimTaskSchema = z.object({
   task_id: z.string().min(1).max(80).optional(),
 });
 
+const claimTokenSchema = z.string().min(1).max(80).optional();
+
 export const updateTaskSchema = z.object({
   task_id: z.string().min(1),
   status: z.enum(["running", "claimed"]),
   note: z.string().max(4000).optional(),
+  claim_token: claimTokenSchema,
 });
 
 export const completeTaskSchema = z.object({
   task_id: z.string().min(1),
   result: z.unknown(),
+  claim_token: claimTokenSchema,
 });
 
 export const failTaskSchema = z.object({
   task_id: z.string().min(1),
   error: z.string().min(1).max(4000),
+  claim_token: claimTokenSchema,
 });
 
 export const getTaskSchema = z.object({

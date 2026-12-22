@@ -43,7 +43,7 @@ describe("Cloudflare Worker", () => {
   it("serves health and authenticated agent registration", async () => {
     const health = await mf.dispatchFetch("http://relaywire.test/healthz");
     expect(health.status).toBe(200);
-    expect(await health.json()).toMatchObject({ ok: true, service: "relaywire", version: "0.1.3" });
+    expect(await health.json()).toMatchObject({ ok: true, service: "relaywire", version: "0.1.4" });
     const created = await mf.dispatchFetch("http://relaywire.test/api/agents", {
       method: "POST",
       headers: {
