@@ -15,8 +15,31 @@ export type AppOptions = {
   assets?: AssetServer;
 };
 
+const NOINDEX = "noindex, nofollow";
+
+function isNoindexPath(pathname: string): boolean {
+  return pathname === "/mcp" || pathname.startsWith("/api/");
+}
+
+function withNoindex(response: Response): Response {
+  const headers = new Headers(response.headers);
+  headers.set("x-robots-tag", NOINDEX);
+  return new Response(response.body, { status: response.status, headers });
+}
+
 export async function handleAppRequest(request: Request, options: AppOptions): Promise<Response> {
   const url = new URL(request.url);
+  const response = await routeAppRequest(request, options, url);
+  // /mcp and /api/* are machine endpoints linked from public directories;
+  // keep them out of search indexes, including 401/405 error responses.
+  return isNoindexPath(url.pathname) ? withNoindex(response) : response;
+}
+
+async function routeAppRequest(
+  request: Request,
+  options: AppOptions,
+  url: URL,
+): Promise<Response> {
   const cors = corsHeaders(request, options.allowedOrigins ?? []);
 
   if (request.method === "OPTIONS") {
@@ -24,6 +47,13 @@ export async function handleAppRequest(request: Request, options: AppOptions): P
   }
 
   try {
+    if (url.pathname === "/robots.txt" && (request.method === "GET" || request.method === "HEAD")) {
+      return new Response(request.method === "HEAD" ? null : "User-agent: *\nDisallow: /\n", {
+        status: 200,
+        headers: { "content-type": "text/plain; charset=utf-8" },
+      });
+    }
+
     if (url.pathname === "/healthz") {
       return json({ ok: true, service: "relaywire", version: "0.1.4" }, 200, cors);
     }

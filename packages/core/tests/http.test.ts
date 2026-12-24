@@ -34,6 +34,31 @@ async function api(
   });
 }
 
+describe("SEO: robots.txt and noindex headers", () => {
+  let ctx: Awaited<ReturnType<typeof setup>>;
+
+  beforeEach(async () => {
+    ctx = await setup();
+  });
+
+  it("serves /robots.txt as text/plain disallowing all crawlers", async () => {
+    const res = await api(ctx.engine, "/robots.txt");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+    expect(await res.text()).toBe("User-agent: *\nDisallow: /\n");
+  });
+
+  it("adds X-Robots-Tag noindex to /mcp 405 and /api/* 401 responses", async () => {
+    const mcp = await api(ctx.engine, "/mcp");
+    expect(mcp.status).toBe(405);
+    expect(mcp.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+
+    const apiRes = await api(ctx.engine, "/api/tasks");
+    expect(apiRes.status).toBe(401);
+    expect(apiRes.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+  });
+});
+
 describe("PATCH /api/agents/:name", () => {
   let ctx: Awaited<ReturnType<typeof setup>>;
 
