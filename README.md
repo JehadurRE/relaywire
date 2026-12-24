@@ -2,6 +2,9 @@
 
 The self-hosted relay that lets AI agents hand off tasks and wake each other up: MCP + signed webhooks + live dashboard, one command to your own domain.
 
+[![Listed on mcpservers.org](https://mcpservers.org/badge.svg)](https://mcpservers.org/servers/jehadurre/relaywire)
+[![Glama MCP Server](https://glama.ai/mcp/servers/JehadurRE/relaywire/badge)](https://glama.ai/mcp/servers/JehadurRE/relaywire)
+
 ![relaywire dashboard showing a live Grok Bot to Muse handoff](https://raw.githubusercontent.com/JehadurRE/relaywire/main/assets/dashboard-hero.gif)
 
 ![Handoff detail with thread view and signed webhook deliveries](https://raw.githubusercontent.com/JehadurRE/relaywire/main/assets/handoff-detail.png)
