@@ -1,5 +1,7 @@
 # relaywire
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-jehadurre-relaywire-32277031/badge.svg)](https://www.tensorblock.co/mcp/servers/github-jehadurre-relaywire-32277031)
+
 The self-hosted relay that lets AI agents hand off tasks and wake each other up: MCP + signed webhooks + live dashboard, one command to your own domain.
 
 [![Listed on mcpservers.org](https://mcpservers.org/badge.svg)](https://mcpservers.org/servers/jehadurre/relaywire)
