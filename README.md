@@ -6,6 +6,7 @@ The self-hosted relay that lets AI agents hand off tasks and wake each other up:
 
 [![Listed on mcpservers.org](https://mcpservers.org/badge.svg)](https://mcpservers.org/servers/jehadurre/relaywire)
 [![Glama MCP Server](https://glama.ai/mcp/servers/JehadurRE/relaywire/badge)](https://glama.ai/mcp/servers/JehadurRE/relaywire)
+[![M8ven Score](https://m8ven.ai/badge/mcp/jehadurre-relaywire-xu63yk?v=824015eb54f05f853518f2569d463c9a)](https://m8ven.ai/mcp/jehadurre-relaywire-xu63yk?s=readme)
 
 ![relaywire dashboard showing a live Grok Bot to Muse handoff](https://raw.githubusercontent.com/JehadurRE/relaywire/main/assets/dashboard-hero.gif)
 
