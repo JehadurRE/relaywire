@@ -16,3 +16,4 @@ packages/cli/dashboard
 packages/cli/LICENSE
 packages/cli/package.json.pack-backup
 packages/server/dashboard
+.rolltape/
