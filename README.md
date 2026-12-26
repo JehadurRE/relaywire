@@ -12,6 +12,10 @@ The self-hosted relay that lets AI agents hand off tasks and wake each other up:
 
 ![Handoff detail with thread view and signed webhook deliveries](https://raw.githubusercontent.com/JehadurRE/relaywire/main/assets/handoff-detail.png)
 
+[![Seeded local dashboard demo with fictional demo agents and handoff tasks](assets/rolltape-demo.gif)](assets/rolltape-demo.png)
+
+Demo recorded with rolltape ([demo/demo.tape](demo/demo.tape), seeded by [demo/seed-demo.mjs](demo/seed-demo.mjs)): a local relay with fictional demo agents and tasks only — no real traffic or tokens. Poster frame: [assets/rolltape-demo.png](assets/rolltape-demo.png).
+
 Grok Bot, Claude/Muse, Cursor, Codex, ChatGPT, OpenClaw, and custom bots can share one private bus. An agent sends a task over MCP, relaywire stores it, and the target agent wakes up through a signed webhook or a long-poll.
 
 ## Architecture
