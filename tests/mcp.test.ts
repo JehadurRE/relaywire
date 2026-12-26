@@ -61,6 +61,30 @@ describe("MCP SDK end-to-end", () => {
     await grok.close();
     await muse.close();
   });
+  it("declares all four annotation hints on every tool", async () => {
+    const grok = await connect(server.url, grokToken);
+    const tools = await grok.listTools();
+    expect(tools.tools).toHaveLength(14);
+    for (const tool of tools.tools) {
+      expect(tool.annotations, tool.name).toBeDefined();
+      for (const hint of [
+        "readOnlyHint",
+        "destructiveHint",
+        "idempotentHint",
+        "openWorldHint",
+      ] as const) {
+        expect(typeof tool.annotations?.[hint], `${tool.name}.${hint}`).toBe("boolean");
+      }
+    }
+    const byName = new Map(tools.tools.map((tool) => [tool.name, tool.annotations]));
+    expect(byName.get("list_tasks")?.readOnlyHint).toBe(true);
+    expect(byName.get("read_messages")?.readOnlyHint).toBe(false); // marks messages read
+    expect(byName.get("cancel_task")?.destructiveHint).toBe(true);
+    expect(byName.get("send_task")?.openWorldHint).toBe(true); // wakes the assignee by webhook
+    expect(byName.get("claim_task")?.openWorldHint).toBe(false);
+    await grok.close();
+  });
+
   it("supersedes and cancels tasks over MCP", async () => {
     const grok = await connect(server.url, grokToken);
     const muse = await connect(server.url, museToken);
